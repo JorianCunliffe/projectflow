@@ -62,6 +62,10 @@ export interface Subtask {
   dueDate?: number; // timestamp
   isImportant?: boolean;
   isToday?: boolean;
+  todayDate?: string; // YYYY-MM-DD
+  todayOrder?: number;
+  todayEstimatedHours?: number;
+  todayLoggedHours?: number;
   recordingUrl?: string;
   recordingType?: 'video' | 'audio';
   checklist?: { id: string; text: string; completed: boolean }[];
@@ -187,6 +191,13 @@ export interface ScratchTask {
   projectId?: string;
   createdBy?: string;
   createdAt: number;
+  // Today view properties for ad-hoc scratchpad tasks
+  isToday?: boolean;
+  todayDate?: string; // YYYY-MM-DD
+  todayOrder?: number;
+  todayEstimatedHours?: number;
+  todayLoggedHours?: number;
+  todayStatus?: string; // 'Not started' | 'Started' | 'Held' | 'Complete'
 }
 
 export interface AppState {

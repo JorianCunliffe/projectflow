@@ -4,12 +4,13 @@ import {
   BarChart3, Filter, Calendar, CheckCircle2, Circle, AlertCircle, Clock, 
   Activity, Target, Banknote, Download, FileSpreadsheet, ArrowUpRight, 
   ArrowDownLeft, DollarSign, ExternalLink, TrendingUp, TrendingDown, Layers, Hammer,
-  ChevronDown, ChevronUp, Scale, MessageSquare
+  ChevronDown, ChevronUp, Scale, MessageSquare, Sparkles
 } from 'lucide-react';
 import { 
   exportCashFlowToExcel, exportCashFlowToCSV, getProjectCashFlowTransactions, 
   formatCurrency, formatDateWithSettings 
 } from '../services/cashFlowExcelService';
+import { ExecutiveReportGenerator } from './ExecutiveReportGenerator';
 
 interface ReportingViewProps {
   projects: Project[];
@@ -25,10 +26,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   settings, 
   activityLogs, 
   onTaskClick, 
-  onEditProject,
+  onEditProject, 
   onUpdateProject 
 }) => {
-  const [activeTab, setActiveTab] = useState<'progress' | 'current' | 'cashflow'>('progress');
+  const [activeTab, setActiveTab] = useState<'executive' | 'progress' | 'current' | 'cashflow'>('executive');
+  
+  const formatDate = (date: Date | number | undefined) => {
+    if (!date) return 'N/A';
+    return formatDateWithSettings(date instanceof Date ? date.getTime() : date, settings.dateFormat);
+  };
   const [cashFlowMode, setCashFlowMode] = useState<'milestones' | 'payments' | 'comparison'>('milestones');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<'ALL' | 'projected' | 'paid'>('ALL');
   const [filterProgressType, setFilterProgressType] = useState<'ALL' | 'STATUS' | 'COMMENTS'>('ALL');
@@ -451,6 +457,14 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
             <div className="flex bg-slate-100 p-1 rounded-xl">
               <button
+                onClick={() => setActiveTab('executive')}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${
+                  activeTab === 'executive' ? 'bg-white text-indigo-700 shadow-sm font-black' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Sparkles size={16} className={activeTab === 'executive' ? 'text-indigo-600' : ''} /> Executive Brief
+              </button>
+              <button
                 onClick={() => setActiveTab('progress')}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${
                   activeTab === 'progress' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
@@ -478,7 +492,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           </div>
         </div>
 
-        {/* Filters */}
+        {/* Filters (Hidden on Executive Brief as it has its own comprehensive multi-project & date palette) */}
+        {activeTab !== 'executive' && (
         <div className="flex flex-wrap gap-4 items-end">
           <div className="w-48">
             <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Project</label>
@@ -663,11 +678,21 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
             Clear Filters
           </button>
         </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         
-        {activeTab === 'progress' ? (
+        {activeTab === 'executive' ? (
+          <ExecutiveReportGenerator 
+            projects={projects}
+            settings={settings}
+            activityLogs={activityLogs}
+            onTaskClick={onTaskClick}
+            onEditProject={onEditProject}
+            formatDate={formatDate}
+          />
+        ) : activeTab === 'progress' ? (
           <>
             {/* Progress Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

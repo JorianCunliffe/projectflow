@@ -76,13 +76,14 @@ interface EditTaskModalProps {
   onUpdate: (updates: Partial<Subtask>) => void;
   onAddComment?: (text: string, author?: string) => void;
   onDelete: () => void;
+  topContent?: React.ReactNode;
   children?: React.ReactNode;
   projectTimeUnit?: string;
   onCreateFollowUp?: () => void;
 }
 
 export const EditTaskModal: React.FC<EditTaskModalProps> = ({ 
-  isOpen, onClose, task, milestoneName, projectName, settings, currentUser, onUpdate, onAddComment, onDelete, children, projectTimeUnit, onCreateFollowUp
+  isOpen, onClose, task, milestoneName, projectName, settings, currentUser, onUpdate, onAddComment, onDelete, topContent, children, projectTimeUnit, onCreateFollowUp
 }) => {
   const [showApproveOptions, setShowApproveOptions] = useState(false);
   const [showDisapproveOptions, setShowDisapproveOptions] = useState(false);
@@ -162,6 +163,8 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
         </div>
         
         <div className="space-y-4 overflow-y-auto flex-1 pr-2">
+          {topContent}
+
           {/* Name & Priority Toggle */}
           <div className="flex gap-3 items-end">
             <div className="flex-1">

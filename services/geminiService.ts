@@ -30,6 +30,21 @@ export class GeminiService {
       return [];
     }
   }
+
+  async generateExecutiveSummary(reportData: any) {
+    try {
+      const response = await fetch("/api/gemini/generateExecutiveSummary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reportData })
+      });
+      if (!response.ok) return null;
+      return await response.json();
+    } catch (e) {
+      console.error("Failed to generate AI executive summary", e);
+      return null;
+    }
+  }
 }
 
 export const geminiService = new GeminiService();

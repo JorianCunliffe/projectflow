@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Milestone, AppSettings, Subtask } from '../types';
 import { MilestonePieChart } from './PieChart';
 import { Plus, ChevronRight, ChevronLeft, User, Edit2, Wand2, Clock, CalendarCheck, Trash2, ExternalLink, Link as LinkIcon, Move, X, ArrowRight, ArrowLeft, AlertTriangle, Calendar, Mail, Loader2, Check, CheckSquare, GripVertical, MessageSquare } from 'lucide-react';
@@ -273,7 +273,141 @@ export const MilestoneNode: React.FC<MilestoneNodeProps> = ({
   };
 
   const subtasks = milestone.subtasks || [];
-  const isComplete = subtasks.length > 0 && subtasks.every(s => s.status === 'Complete');
+  const completedTasksCount = useMemo(() => {
+    return subtasks.filter(s => s.status === 'Complete').length;
+  }, [subtasks]);
+  const isComplete = subtasks.length > 0 && completedTasksCount === subtasks.length;
+
+  // 1. Calculate Hours Worked & Estimated across milestone subtasks
+  const effortStats = useMemo(() => {
+    let totalWorkedHours = 0;
+    let totalEstHours = 0;
+
+    subtasks.forEach(s => {
+      // Estimated effort in hours
+      const taskEst = s.estimatedTime ?? 0;
+      const unit = s.timeUnit || projectTimeUnit || 'days';
+      let estHours = 0;
+      if (unit === 'hours') {
+        estHours = taskEst;
+      } else if (unit === 'weeks') {
+        estHours = taskEst * 40;
+      } else {
+        estHours = taskEst * 8; // days
+      }
+      totalEstHours += estHours;
+
+      // Tracked / worked effort in hours
+      let workedHours = 0;
+      let recordedActual = (s.actualTime !== undefined && s.actualTime > 0) ? s.actualTime : 0;
+
+      // Rule: if a task is complete and has estimated effort but no actual effort worked recorded (or it is 0),
+      // add the estimated effort to the tracked effort complete on the milestone indicator
+      if (s.status === 'Complete' && recordedActual === 0 && (!s.todayLoggedHours || s.todayLoggedHours === 0) && taskEst > 0) {
+        recordedActual = taskEst;
+      }
+
+      if (recordedActual > 0) {
+        if (unit === 'hours') {
+          workedHours = recordedActual;
+        } else if (unit === 'weeks') {
+          workedHours = recordedActual * 40;
+        } else {
+          workedHours = recordedActual * 8; // days
+        }
+      } else if (s.todayLoggedHours && s.todayLoggedHours > 0) {
+        workedHours = s.todayLoggedHours; // todayLoggedHours is already stored in hours
+      }
+
+      totalWorkedHours += workedHours;
+    });
+
+    const isDays = projectTimeUnit === 'days';
+    const isWeeks = projectTimeUnit === 'weeks';
+
+    let workedVal: number;
+    let estVal: number;
+    let unitLabel: string;
+
+    if (isDays) {
+      workedVal = Math.round((totalWorkedHours / 8) * 10) / 10;
+      estVal = Math.round((totalEstHours / 8) * 10) / 10;
+      unitLabel = 'd';
+    } else if (isWeeks) {
+      workedVal = Math.round((totalWorkedHours / 40) * 10) / 10;
+      estVal = Math.round((totalEstHours / 40) * 10) / 10;
+      unitLabel = 'w';
+    } else {
+      workedVal = Math.round(totalWorkedHours * 10) / 10;
+      estVal = Math.round(totalEstHours * 10) / 10;
+      unitLabel = 'h';
+    }
+
+    const percentComplete = estVal > 0 ? Math.round((workedVal / estVal) * 100) : 0;
+
+    return {
+      totalWorkedHours: Math.round(totalWorkedHours * 10) / 10,
+      totalEstHours: Math.round(totalEstHours * 10) / 10,
+      workedVal,
+      estVal,
+      unitLabel,
+      workedDisplay: `${workedVal}${unitLabel}`,
+      estDisplay: `${estVal}${unitLabel}`,
+      percentComplete
+    };
+  }, [subtasks, projectTimeUnit]);
+
+  // 2. Calculate Maximum Due Date of Tasks due in the milestone
+  const maxDueDate = useMemo(() => {
+    const taskDueDates = subtasks
+      .map(s => s.dueDate)
+      .filter((d): d is number => typeof d === 'number' && !isNaN(d) && d > 0);
+    
+    if (taskDueDates.length === 0) return null;
+    return Math.max(...taskDueDates);
+  }, [subtasks]);
+
+  // 3. Status Badge information for Due Date
+  const dueBadgeInfo = useMemo(() => {
+    if (isComplete) {
+      const compDate = milestone.completedAt || maxDueDate || targetDate;
+      return {
+        label: `Done ${compDate ? formatDate(compDate) : ''}`,
+        shortLabel: `Done ${compDate ? formatDate(compDate) : ''}`,
+        isCompleted: true,
+        isOverdue: false,
+        isDueToday: false,
+        hasTaskDueDate: !!maxDueDate,
+        tooltip: `Milestone complete! All ${subtasks.length} tasks finished.`
+      };
+    }
+
+    const effectiveDate = maxDueDate || (targetDate ? targetDate.getTime() : null);
+    if (!effectiveDate) return null;
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+
+    const isDueToday = effectiveDate >= startOfToday.getTime() && effectiveDate <= endOfToday.getTime();
+    const isOverdue = effectiveDate < startOfToday.getTime();
+
+    const formatted = formatDate(effectiveDate);
+    const prefix = isOverdue ? 'Overdue' : isDueToday ? 'Due Today' : maxDueDate ? 'Due' : 'Target';
+
+    return {
+      label: `${prefix} ${formatted}`,
+      shortLabel: `${prefix} ${formatted}`,
+      isCompleted: false,
+      isOverdue,
+      isDueToday,
+      hasTaskDueDate: !!maxDueDate,
+      tooltip: maxDueDate 
+        ? `Milestone completion deadline (latest task due date: ${formatted})`
+        : `Timeline projected target: ${formatted}`
+    };
+  }, [maxDueDate, targetDate, isComplete, milestone.completedAt, subtasks.length, dateFormat]);
 
   return (
     <div 
@@ -340,15 +474,19 @@ export const MilestoneNode: React.FC<MilestoneNodeProps> = ({
 
         {/* Floating Tooltip for Timeline */}
         {!isLinkingMode && !isDragging && !showLinkMenu && (
-          <div className="absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-[10px] px-2 py-1 rounded opacity-0 group-hover/circle:opacity-100 transition-opacity whitespace-nowrap z-50 pointer-events-none flex flex-col items-center shadow-lg">
-            <div className="flex items-center gap-1">
-              <Clock size={10} className="text-indigo-400" />
-              <span>Target: {formatDate(targetDate)}</span>
+          <div className="absolute -top-14 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-[10px] px-2.5 py-1.5 rounded-lg opacity-0 group-hover/circle:opacity-100 transition-opacity whitespace-nowrap z-50 pointer-events-none flex flex-col items-center shadow-xl">
+            <div className="flex items-center gap-1.5">
+              <Calendar size={11} className="text-indigo-400" />
+              <span>{dueBadgeInfo?.label || `Target: ${formatDate(targetDate)}`}</span>
+            </div>
+            <div className="flex items-center gap-1.5 mt-0.5 text-slate-300">
+              <Clock size={11} className="text-emerald-400" />
+              <span>Effort: {effortStats.workedDisplay} / {effortStats.estDisplay} ({effortStats.percentComplete}%)</span>
             </div>
             {isComplete && milestone.completedAt && (
-              <div className="flex items-center gap-1 mt-1 text-emerald-400">
-                <CalendarCheck size={10} />
-                <span>Actual: {formatDate(milestone.completedAt)}</span>
+              <div className="flex items-center gap-1 mt-0.5 text-emerald-400">
+                <CalendarCheck size={11} />
+                <span>Finished: {formatDate(milestone.completedAt)}</span>
               </div>
             )}
             <div className="absolute top-full left-1/2 -translate-x-1/2 border-8 border-transparent border-t-slate-900" />
@@ -481,21 +619,89 @@ export const MilestoneNode: React.FC<MilestoneNodeProps> = ({
         )}
       </div>
 
+      {/* Prominent Milestone Node Badges (Directly on the milestone node) */}
+      {!isLinkingMode && (
+        <div className="mt-2 flex flex-col items-center gap-1 max-w-[150px] text-center select-none z-10 pointer-events-auto">
+          {/* Max Task Due Date Badge */}
+          {dueBadgeInfo && (
+            <div 
+              className={`flex items-center gap-1 text-[10px] font-black px-2.5 py-0.5 rounded-full border shadow-xs transition-all ${
+                dueBadgeInfo.isCompleted
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                  : dueBadgeInfo.isOverdue
+                    ? 'bg-rose-50 text-rose-700 border-rose-300 ring-1 ring-rose-200 animate-pulse'
+                    : dueBadgeInfo.isDueToday
+                      ? 'bg-amber-50 text-amber-800 border-amber-300 ring-1 ring-amber-200'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+              }`}
+              title={dueBadgeInfo.tooltip}
+            >
+              <Calendar size={11} className={dueBadgeInfo.isCompleted ? 'text-emerald-600' : dueBadgeInfo.isOverdue ? 'text-rose-600' : dueBadgeInfo.isDueToday ? 'text-amber-600' : 'text-indigo-500'} />
+              <span>{dueBadgeInfo.label}</span>
+            </div>
+          )}
+
+          {/* Work Effort Indicator (Hours Worked vs Hours Estimated) */}
+          <div 
+            className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/95 backdrop-blur-xs border border-slate-200 shadow-xs text-[10px] font-bold text-slate-700 hover:border-indigo-200 transition-colors"
+            title={`Total Effort: ${effortStats.workedDisplay} worked / ${effortStats.estDisplay} estimated (${effortStats.percentComplete}% complete)`}
+          >
+            <Clock size={10} className="text-slate-400 shrink-0" />
+            <span className="text-emerald-700 font-black">{effortStats.workedDisplay}</span>
+            <span className="text-slate-300">/</span>
+            <span className="text-slate-600">{effortStats.estDisplay}</span>
+          </div>
+        </div>
+      )}
+
       {showSubtasks && !isLinkingMode && !isDragging && (
         <div 
-          className="mt-4 w-52 bg-white rounded-xl shadow-xl border border-slate-100 p-2 z-10 animate-in fade-in slide-in-from-top-2 duration-200"
+          className="mt-3 w-56 bg-white rounded-xl shadow-xl border border-slate-100 p-2 z-10 animate-in fade-in slide-in-from-top-2 duration-200"
           onMouseDown={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between border-b border-slate-50 pb-1.5 px-1 mb-2">
-            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-              Tasks ({subtasks.length})
+          <div className="border-b border-slate-100 pb-2 px-1 mb-2 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <div className="text-[10px] font-black text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                <CheckSquare size={11} className="text-indigo-500" />
+                <span>Tasks ({completedTasksCount}/{subtasks.length})</span>
+              </div>
+              {dueBadgeInfo && (
+                <div 
+                  className={`text-[9px] font-black px-1.5 py-0.5 rounded-md border flex items-center gap-1 ${
+                    dueBadgeInfo.isCompleted
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : dueBadgeInfo.isOverdue
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : dueBadgeInfo.isDueToday
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                  }`}
+                  title={dueBadgeInfo.tooltip}
+                >
+                  <Calendar size={9} />
+                  <span>{dueBadgeInfo.shortLabel}</span>
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-1">
-               <span className="w-8 bg-slate-100 rounded text-[9px] font-bold text-slate-600 text-center inline-block py-0.5">
-                 {duration}
-               </span>
-              <span className="text-[9px] font-bold text-slate-400 uppercase">{projectTimeUnit}</span>
+
+            {/* Effort Progress Bar & Values */}
+            <div className="bg-slate-50 rounded-lg p-1.5 border border-slate-100">
+              <div className="flex items-center justify-between text-[10px] font-bold mb-1">
+                <span className="text-slate-500 text-[9px] uppercase tracking-wider">Effort:</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-emerald-700 font-black">{effortStats.workedDisplay}</span>
+                  <span className="text-slate-400">/</span>
+                  <span className="text-slate-700">{effortStats.estDisplay}</span>
+                  <span className="text-[9px] text-slate-400 font-normal">({effortStats.percentComplete}%)</span>
+                </div>
+              </div>
+              <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden flex">
+                <div 
+                  className="bg-emerald-500 h-full rounded-full transition-all duration-300" 
+                  style={{ width: `${Math.min(100, effortStats.percentComplete)}%` }}
+                />
+              </div>
             </div>
           </div>
           <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1">
@@ -581,8 +787,15 @@ export const MilestoneNode: React.FC<MilestoneNodeProps> = ({
                         <User size={9} className={task.role && !task.assignedTo ? 'text-amber-500' : ''} /> {task.role ? `[${task.role}] ` : ''}{task.assignedTo || (task.role ? '' : 'Unassigned')}
                       </span>
                       {task.dueDate && (
-                          <span className="text-[9px] text-slate-400 flex items-center gap-0.5" title="Due Date">
+                          <span className={`text-[9px] flex items-center gap-0.5 ${task.status !== 'Complete' && task.dueDate < Date.now() ? 'text-rose-600 font-bold' : 'text-slate-500'}`} title={`Due Date: ${formatDate(task.dueDate)}`}>
                              <Calendar size={8} />
+                             <span>{formatDate(task.dueDate)}</span>
+                          </span>
+                      )}
+                      {(task.estimatedTime !== undefined || task.actualTime !== undefined) && (
+                          <span className="text-[9px] text-slate-500 flex items-center gap-0.5" title={`Effort: ${task.actualTime || (task.status === 'Complete' ? task.estimatedTime : 0) || 0} worked / ${task.estimatedTime || 0} estimated`}>
+                             <Clock size={8} className="text-slate-400" />
+                             <span>{task.actualTime || (task.status === 'Complete' ? task.estimatedTime : 0) || 0}/{task.estimatedTime || 0}{task.timeUnit ? task.timeUnit[0] : (projectTimeUnit ? projectTimeUnit[0] : 'd')}</span>
                           </span>
                       )}
                       {task.isImportant && (

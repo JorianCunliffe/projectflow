@@ -181,56 +181,68 @@ export const Scratchpad: React.FC<ScratchpadProps> = ({ scratchTasks, onUpdateSc
           milestoneName={`Scratch`}
           projectName={`Scratch`}
           projectTimeUnit={projects.find(p => p.id === modalProject)?.timeUnit || 'days'}
-          settings={settings} 
-        >
-          <div className="mb-4 space-y-4 pt-4 border-t border-slate-100">
-             <div className="space-y-4 bg-indigo-50 p-4 rounded-xl border border-indigo-100">
-                <h4 className="text-sm font-bold text-indigo-800 flex items-center gap-2"><ArrowRight size={16}/> Promote to Project</h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Target Project</label>
-                    <select
-                      value={modalProject}
-                      onChange={(e) => {
-                        setModalProject(e.target.value);
-                        setModalMilestone('');
-                      }}
-                      className="w-full bg-white border border-slate-200 outline-none rounded-lg px-3 py-2 text-sm focus:border-indigo-500"
-                    >
-                      <option value="">Select Project...</option>
-                      {activeProjects.map(p => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Target Milestone</label>
-                    <select
-                      value={modalMilestone}
-                      onChange={(e) => setModalMilestone(e.target.value)}
-                      className="w-full bg-white border border-slate-200 outline-none rounded-lg px-3 py-2 text-sm focus:border-indigo-500"
-                      disabled={!modalProject}
-                    >
-                      <option value="">Select Milestone...</option>
-                      {modalProject && activeProjects.find(p => p.id === modalProject)?.milestones.map(m => (
-                        <option key={m.id} value={m.id}>{m.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                {(!modalProject || !modalMilestone) ? (
-                  <p className="text-xs text-amber-600 font-medium">Please select a project and milestone to assign this task.</p>
-                ) : (
-                  <button 
-                    onClick={() => handlePromote(modalTask)}
-                    className="w-full mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 rounded-lg flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Check size={16} /> Confirm Promotion
-                  </button>
+          settings={settings}
+          topContent={
+            <div className="space-y-3 bg-gradient-to-r from-indigo-50 to-indigo-50/60 p-4 rounded-2xl border-2 border-indigo-200 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-black text-indigo-900 flex items-center gap-2">
+                  <ArrowRight size={16} className="text-indigo-600 stroke-[2.5]" /> Promote to Project
+                </h4>
+                {(!modalProject || !modalMilestone) && (
+                  <span className="text-[11px] font-bold text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded-full border border-amber-200">
+                    Select target project & milestone
+                  </span>
                 )}
-             </div>
-          </div>
-        </EditTaskModal>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">Target Project</label>
+                  <select
+                    value={modalProject}
+                    onChange={(e) => {
+                      setModalProject(e.target.value);
+                      setModalMilestone('');
+                    }}
+                    className="w-full bg-white border border-slate-200 outline-none rounded-xl px-3 py-2 text-sm font-semibold focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 shadow-xs"
+                  >
+                    <option value="">Select Project...</option>
+                    {activeProjects.map(p => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">Target Milestone</label>
+                  <select
+                    value={modalMilestone}
+                    onChange={(e) => setModalMilestone(e.target.value)}
+                    className="w-full bg-white border border-slate-200 outline-none rounded-xl px-3 py-2 text-sm font-semibold focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 shadow-xs disabled:bg-slate-100 disabled:text-slate-400"
+                    disabled={!modalProject}
+                  >
+                    <option value="">Select Milestone...</option>
+                    {modalProject && activeProjects.find(p => p.id === modalProject)?.milestones.map(m => (
+                      <option key={m.id} value={m.id}>{m.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <button 
+                onClick={() => handlePromote(modalTask)}
+                disabled={!modalProject || !modalMilestone}
+                className={`w-full mt-1 font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 transition-all shadow-sm ${
+                  (!modalProject || !modalMilestone)
+                    ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    : 'bg-indigo-600 hover:bg-indigo-700 active:scale-98 text-white cursor-pointer shadow-indigo-200'
+                }`}
+                title={(!modalProject || !modalMilestone) ? "Select a project and milestone first" : "Promote this task to the selected project"}
+              >
+                <Check size={16} className="stroke-[2.5]" /> Promote to Project
+              </button>
+            </div>
+          }
+        />
       )}
     </div>
   );

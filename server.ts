@@ -96,6 +96,42 @@ async function startServer() {
     }
   });
 
+  app.post("/api/gemini/generateExecutiveSummary", async (req, res) => {
+    try {
+      const { reportData } = req.body;
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: `You are an elite senior McKinsey & Co. management consultant preparing a crisp, highly actionable executive dashboard brief for C-suite leadership.
+Analyze this structured portfolio performance data:
+${JSON.stringify(reportData, null, 2)}
+
+Provide an executive response in JSON with:
+1. "headline": An authoritative 1-sentence McKinsey-style headline summarizing overall status and delivery confidence.
+2. "narrative": A succinct, high-impact paragraph highlighting operational tempo, major wins, and primary friction points.
+3. "strategicTakeaways": An array of 3 bullet items with bold prefixes (e.g. "**Delivery Velocity:** ...", "**Critical Path Bottlenecks:** ...", "**Resource Rebalancing:** ...").
+4. "recommendedActions": An array of 2-3 decisive executive intervention recommendations.`,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headline: { type: Type.STRING },
+              narrative: { type: Type.STRING },
+              strategicTakeaways: { type: Type.ARRAY, items: { type: Type.STRING } },
+              recommendedActions: { type: Type.ARRAY, items: { type: Type.STRING } }
+            },
+            required: ["headline", "narrative", "strategicTakeaways", "recommendedActions"]
+          }
+        }
+      });
+      res.status(200).json(response.text ? JSON.parse(response.text) : null);
+    } catch (error) {
+      console.error("Gemini executive summary error:", error);
+      res.status(500).json({ error: String(error) });
+    }
+  });
+
   app.post("/api/send-email", async (req, res) => {
     try {
       const { to, subject, html } = req.body;

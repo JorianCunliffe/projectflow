@@ -42,6 +42,7 @@ import {
   PanelRightClose,
   AlertTriangle,
   Calendar,
+  CalendarDays,
   Clock,
   Edit2,
   CheckCircle,
@@ -54,6 +55,8 @@ import { firebaseService, USE_MULTI_TENANT } from './services/firebaseService';
 import { Dashboard } from './components/Dashboard';
 import { ProjectSidebar } from './components/ProjectSidebar';
 import { KanbanBoard } from './components/KanbanBoard'; // New Import
+import { TodayView } from './components/TodayView';
+import { CalendarView } from './components/CalendarView';
 import { Scratchpad } from './components/Scratchpad';
 import { FeedView } from './components/FeedView';
 import { ApprovalsView } from './components/ApprovalsView';
@@ -207,6 +210,8 @@ export const App: React.FC = () => {
   
   // Kanban State
   const [isKanbanMode, setIsKanbanMode] = useState(false);
+  const [isTodayMode, setIsTodayMode] = useState(false);
+  const [isCalendarMode, setIsCalendarMode] = useState(false);
   const [isScratchMode, setIsScratchMode] = useState(false);
   const [isFeedMode, setIsFeedMode] = useState(false);
   const [isApprovalsMode, setIsApprovalsMode] = useState(false);
@@ -2018,16 +2023,34 @@ export const App: React.FC = () => {
         {/* VIEW SWITCHER IN HEADER */}
         <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
           <button 
-            onClick={() => { setIsKanbanMode(false); setIsScratchMode(false); setIsFeedMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
+            onClick={() => { setIsTodayMode(false); setIsCalendarMode(false); setIsKanbanMode(false); setIsScratchMode(false); setIsFeedMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-bold transition-all ${
-              !isKanbanMode && !isScratchMode && !isFeedMode && !isApprovalsMode && !isReportingMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              !isTodayMode && !isCalendarMode && !isKanbanMode && !isScratchMode && !isFeedMode && !isApprovalsMode && !isReportingMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
             }`}
           >
             {selectedProjectId ? <MapIcon size={16} /> : <Layout size={16} />}
             <span className="hidden xl:inline">{selectedProjectId ? 'Project Map' : 'Dashboard'}</span>
           </button>
           <button 
-            onClick={() => { setIsKanbanMode(true); setIsScratchMode(false); setIsFeedMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
+            onClick={() => { setIsTodayMode(true); setIsCalendarMode(false); setIsKanbanMode(false); setIsScratchMode(false); setIsFeedMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-bold transition-all ${
+              isTodayMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <Calendar size={16} />
+            <span className="hidden xl:inline">Today</span>
+          </button>
+          <button 
+            onClick={() => { setIsCalendarMode(true); setIsTodayMode(false); setIsKanbanMode(false); setIsScratchMode(false); setIsFeedMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-bold transition-all ${
+              isCalendarMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <CalendarDays size={16} />
+            <span className="hidden xl:inline">Calendar</span>
+          </button>
+          <button 
+            onClick={() => { setIsKanbanMode(true); setIsCalendarMode(false); setIsTodayMode(false); setIsScratchMode(false); setIsFeedMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-bold transition-all ${
               isKanbanMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
             }`}
@@ -2036,7 +2059,7 @@ export const App: React.FC = () => {
             <span className="hidden xl:inline">Kanban</span>
           </button>
           <button 
-            onClick={() => { setIsScratchMode(true); setIsKanbanMode(false); setIsFeedMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
+            onClick={() => { setIsScratchMode(true); setIsCalendarMode(false); setIsTodayMode(false); setIsKanbanMode(false); setIsFeedMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-bold transition-all ${
               isScratchMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
             }`}
@@ -2045,7 +2068,7 @@ export const App: React.FC = () => {
             <span className="hidden xl:inline">Scratch</span>
           </button>
           <button 
-            onClick={() => { setIsFeedMode(true); setIsScratchMode(false); setIsKanbanMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
+            onClick={() => { setIsFeedMode(true); setIsCalendarMode(false); setIsTodayMode(false); setIsScratchMode(false); setIsKanbanMode(false); setIsApprovalsMode(false); setIsReportingMode(false); }}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-bold transition-all ${
               isFeedMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
             }`}
@@ -2054,7 +2077,7 @@ export const App: React.FC = () => {
             <span className="hidden xl:inline">Feed</span>
           </button>
           <button 
-            onClick={() => { setIsApprovalsMode(true); setIsFeedMode(false); setIsScratchMode(false); setIsKanbanMode(false); setIsReportingMode(false); }}
+            onClick={() => { setIsApprovalsMode(true); setIsCalendarMode(false); setIsTodayMode(false); setIsFeedMode(false); setIsScratchMode(false); setIsKanbanMode(false); setIsReportingMode(false); }}
             className={`relative flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-bold transition-all ${
               isApprovalsMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
             }`}
@@ -2068,7 +2091,7 @@ export const App: React.FC = () => {
             )}
           </button>
           <button 
-            onClick={() => { setIsReportingMode(true); setIsApprovalsMode(false); setIsFeedMode(false); setIsScratchMode(false); setIsKanbanMode(false); }}
+            onClick={() => { setIsReportingMode(true); setIsCalendarMode(false); setIsTodayMode(false); setIsApprovalsMode(false); setIsFeedMode(false); setIsScratchMode(false); setIsKanbanMode(false); }}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-bold transition-all ${
               isReportingMode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
             }`}
@@ -2223,7 +2246,33 @@ export const App: React.FC = () => {
         )}
 
         {/* MAIN VIEW CONTENT */}
-        {isScratchMode ? (
+        {isCalendarMode ? (
+          <CalendarView 
+            projects={activeProjects}
+            scratchTasks={scratchTasks}
+            settings={settings}
+            currentUser={currentUser}
+            onUpdateSubtask={updateSubtask}
+            onLogActivity={logActivity}
+            onTaskClick={(projectId, milestoneId, subtaskIndex) => {
+              setIsEditingSubtask({ projectId, mId: milestoneId, sIdx: subtaskIndex });
+            }}
+            formatDate={formatDate}
+          />
+        ) : isTodayMode ? (
+          <TodayView 
+            projects={activeProjects}
+            scratchTasks={scratchTasks}
+            settings={settings}
+            currentUser={currentUser}
+            onUpdateSubtask={updateSubtask}
+            onUpdateScratchTasks={(newScratch) => setScratchTasks(newScratch)}
+            onLogActivity={logActivity}
+            onTaskClick={(projectId, milestoneId, subtaskIndex) => {
+              setIsEditingSubtask({ projectId, mId: milestoneId, sIdx: subtaskIndex });
+            }}
+          />
+        ) : isScratchMode ? (
           <Scratchpad 
             scratchTasks={scratchTasks.filter(t => t.createdBy === currentUser?.uid || t.createdBy === currentUser?.email || !t.createdBy)}
             onUpdateScratchTasks={(newFiltered) => {
@@ -2335,7 +2384,7 @@ export const App: React.FC = () => {
               <Dashboard 
                 projects={activeProjects}
                 settings={settings}
-                onSelectProject={(id) => { setSelectedProjectId(id); setIsKanbanMode(false); }}
+                onSelectProject={(id) => { setSelectedProjectId(id); setIsKanbanMode(false); setIsTodayMode(false); setIsCalendarMode(false); }}
                 onEditProject={setEditingProject}
                 onDuplicateProject={handleDuplicateProject}
                 onDeleteProject={handleDeleteProject}
