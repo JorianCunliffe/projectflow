@@ -4,13 +4,14 @@ import {
   BarChart3, Filter, Calendar, CheckCircle2, Circle, AlertCircle, Clock, 
   Activity, Target, Banknote, Download, FileSpreadsheet, ArrowUpRight, 
   ArrowDownLeft, DollarSign, ExternalLink, TrendingUp, TrendingDown, Layers, Hammer,
-  ChevronDown, ChevronUp, Scale, MessageSquare, Sparkles
+  ChevronDown, ChevronUp, Scale, MessageSquare, Sparkles, Flame
 } from 'lucide-react';
 import { 
   exportCashFlowToExcel, exportCashFlowToCSV, getProjectCashFlowTransactions, 
   formatCurrency, formatDateWithSettings 
 } from '../services/cashFlowExcelService';
 import { ExecutiveReportGenerator } from './ExecutiveReportGenerator';
+import { ProjectDriversReport } from './ProjectDriversReport';
 
 interface ReportingViewProps {
   projects: Project[];
@@ -29,7 +30,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   onEditProject, 
   onUpdateProject 
 }) => {
-  const [activeTab, setActiveTab] = useState<'executive' | 'progress' | 'current' | 'cashflow'>('executive');
+  const [activeTab, setActiveTab] = useState<'executive' | 'drivers' | 'progress' | 'current' | 'cashflow'>('drivers');
   
   const formatDate = (date: Date | number | undefined) => {
     if (!date) return 'N/A';
@@ -457,6 +458,14 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
             <div className="flex bg-slate-100 p-1 rounded-xl">
               <button
+                onClick={() => setActiveTab('drivers')}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${
+                  activeTab === 'drivers' ? 'bg-white text-indigo-700 shadow-sm font-black' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Flame size={16} className={activeTab === 'drivers' ? 'text-amber-500 animate-pulse' : ''} /> Project Drivers
+              </button>
+              <button
                 onClick={() => setActiveTab('executive')}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${
                   activeTab === 'executive' ? 'bg-white text-indigo-700 shadow-sm font-black' : 'text-slate-500 hover:text-slate-700'
@@ -492,8 +501,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           </div>
         </div>
 
-        {/* Filters (Hidden on Executive Brief as it has its own comprehensive multi-project & date palette) */}
-        {activeTab !== 'executive' && (
+        {/* Filters (Hidden on Executive Brief and Project Drivers as they have their own comprehensive multi-project & date palettes) */}
+        {activeTab !== 'executive' && activeTab !== 'drivers' && (
         <div className="flex flex-wrap gap-4 items-end">
           <div className="w-48">
             <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Project</label>
@@ -683,7 +692,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         
-        {activeTab === 'executive' ? (
+        {activeTab === 'drivers' ? (
+          <ProjectDriversReport
+            projects={projects}
+            settings={settings}
+            activityLogs={activityLogs}
+            onTaskClick={onTaskClick}
+            onEditProject={onEditProject}
+            formatDate={formatDate}
+          />
+        ) : activeTab === 'executive' ? (
           <ExecutiveReportGenerator 
             projects={projects}
             settings={settings}

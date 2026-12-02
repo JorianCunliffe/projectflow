@@ -9,10 +9,11 @@ interface CloudSetupModalProps {
   syncError: string | null;
   onDisconnect: () => void;
   onRestoreBackup: () => void;
+  onExportBackup?: () => void;
 }
 
 export const CloudSetupModal: React.FC<CloudSetupModalProps> = ({ 
-  isOpen, onClose, cloudStatus, syncError, onDisconnect, onRestoreBackup 
+  isOpen, onClose, cloudStatus, syncError, onDisconnect, onRestoreBackup, onExportBackup 
 }) => {
   const [firebaseConfigInput, setFirebaseConfigInput] = useState('');
   const [configError, setConfigError] = useState<string | null>(null);
@@ -63,18 +64,119 @@ export const CloudSetupModal: React.FC<CloudSetupModalProps> = ({
                 </h4>
                 
                 {cloudStatus === 'error' && (
-                    <p className="text-red-600 font-bold bg-red-50 p-2 rounded-lg mt-2 text-sm">{syncError}</p>
+                  <div className="text-left bg-red-50/90 border border-red-200 rounded-2xl p-5 mt-4 space-y-4">
+                    <div className="flex items-start gap-3">
+                      <ShieldAlert className="text-red-600 shrink-0 mt-0.5" size={20} />
+                      <div>
+                        <h5 className="text-sm font-bold text-red-900">Firebase Permission Denied</h5>
+                        <p className="text-xs text-red-700 font-mono mt-1 break-all bg-red-100/60 p-2 rounded-lg border border-red-200">
+                          {syncError}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-slate-700 space-y-2 pt-2 border-t border-red-100">
+                      <p className="font-semibold text-slate-900">Why this happens:</p>
+                      <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                        <li>Your Firebase Realtime Database 30-day Test Mode rules expired, or</li>
+                        <li>The Security Rules for multi-tenant projects haven't been published in your Firebase Console.</li>
+                      </ul>
+                    </div>
+
+                    {/* Step-by-Step Fix */}
+                    <div className="bg-white rounded-xl p-4 border border-red-200/60 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-900">How to fix in 60 seconds:</span>
+                        <a 
+                          href="https://console.firebase.google.com" 
+                          target="_blank" 
+                          rel="noreferrer"
+                          className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline inline-flex items-center gap-1"
+                        >
+                          Open Firebase Console &rarr;
+                        </a>
+                      </div>
+                      <ol className="text-xs text-slate-600 list-decimal pl-5 space-y-1">
+                        <li>Go to <strong>Firebase Console &gt; Build &gt; Realtime Database &gt; Rules</strong>.</li>
+                        <li>Paste either the <strong>Recommended Rules</strong> or <strong>Team Auth Rules</strong> below into the editor.</li>
+                        <li>Click <strong>Publish</strong>, then return here and reload.</li>
+                      </ol>
+
+                      {/* Copy Rules Button */}
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rulesJson = JSON.stringify({
+                              "rules": {
+                                "invites": {
+                                  "$token": {
+                                    ".read": "auth != null",
+                                    ".write": "auth != null"
+                                  }
+                                },
+                                "projects": {
+                                  "$orgId": {
+                                    ".read": "auth != null",
+                                    ".write": "auth != null"
+                                  }
+                                },
+                                "users": {
+                                  "$uid": {
+                                    ".read": "auth != null",
+                                    ".write": "auth != null"
+                                  }
+                                },
+                                "organizations": {
+                                  "$orgId": {
+                                    ".read": "auth != null",
+                                    ".write": "auth != null"
+                                  }
+                                },
+                                "accounts": {
+                                  ".read": false,
+                                  ".write": false
+                                }
+                              }
+                            }, null, 2);
+                            navigator.clipboard.writeText(rulesJson);
+                            alert("Team Security Rules copied to clipboard! Paste them in Firebase Console > Realtime Database > Rules tab and click Publish.");
+                          }}
+                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold rounded-lg text-xs border border-indigo-200 transition-colors"
+                        >
+                          Copy Recommended Rules JSON
+                        </button>
+                        {onExportBackup && (
+                          <button
+                            type="button"
+                            onClick={onExportBackup}
+                            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-xs border border-emerald-200 transition-colors"
+                          >
+                            Export Safety Backup (JSON)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 )}
 
-                <p className="text-slate-500 max-w-md mx-auto mt-2">
-                  Your projects are configured to sync with Firebase.
+                <p className="text-slate-500 max-w-md mx-auto mt-4 text-xs">
+                  Your local workspace is currently active, but changes cannot sync to Firebase until rules allow access.
                 </p>
-                <button 
-                  onClick={onDisconnect}
-                  className="bg-red-50 text-red-600 font-bold px-6 py-3 rounded-xl hover:bg-red-100 transition-colors flex items-center gap-2 mx-auto mt-6"
-                >
-                  <LogOut size={18} /> Disconnect & Switch to Local
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-3 mt-5">
+                  <button 
+                    onClick={() => window.location.reload()}
+                    className="bg-indigo-600 text-white font-bold px-5 py-2.5 rounded-xl hover:bg-indigo-700 transition-colors text-xs"
+                  >
+                    Retry Connection
+                  </button>
+                  <button 
+                    onClick={onDisconnect}
+                    className="bg-red-50 text-red-600 font-bold px-5 py-2.5 rounded-xl hover:bg-red-100 transition-colors flex items-center gap-2 text-xs"
+                  >
+                    <LogOut size={16} /> Disconnect & Switch to Local
+                  </button>
+                </div>
               </div>
 
               <div className="border-t border-slate-100 pt-6 mt-6">
@@ -90,7 +192,7 @@ export const CloudSetupModal: React.FC<CloudSetupModalProps> = ({
                   </div>
                   <button 
                     onClick={onRestoreBackup}
-                    className="bg-white border-2 border-indigo-100 hover:border-indigo-600 text-indigo-700 font-bold px-4 py-2 rounded-lg transition-colors whitespace-nowrap active:scale-95"
+                    className="bg-white border-2 border-indigo-100 hover:border-indigo-600 text-indigo-700 font-bold px-4 py-2 rounded-lg transition-colors whitespace-nowrap active:scale-95 text-xs"
                   >
                     Restore Backup
                   </button>

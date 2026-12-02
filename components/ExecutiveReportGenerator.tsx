@@ -78,8 +78,21 @@ export const ExecutiveTrackGauge: React.FC<{
   }, [clampedScore]);
 
   // Semicircle geometry (180 degrees)
-  // angle spans from -180 deg (score = 0) to 0 deg (score = 100)
-  const needleAngle = -180 + (clampedScore / 100) * 180;
+  // Scale spans from 0% (Left, 9 o'clock) to 50% (Top, 12 o'clock) to 100% (Right, 3 o'clock).
+  // With unrotated needle pointing West (Left at 0%), positive clockwise rotation maps:
+  // 0% -> 0 deg, 50% -> 90 deg (Up), 100% -> 180 deg (Right).
+  const rotationAngle = (clampedScore / 100) * 180;
+
+  // Exact coordinates on the track arc (angle in radians from Right [0] to Left [PI]):
+  const radFromRight = ((100 - clampedScore) / 100) * Math.PI;
+
+  // Normal dial arc coordinates (R = 100, cx = 120, cy = 120)
+  const normalArcX = 120 + 100 * Math.cos(radFromRight);
+  const normalArcY = 120 - 100 * Math.sin(radFromRight);
+
+  // Compact dial arc coordinates (R = 65, cx = 80, cy = 80)
+  const compactArcX = 80 + 65 * Math.cos(radFromRight);
+  const compactArcY = 80 - 65 * Math.sin(radFromRight);
 
   if (size === 'mini') {
     return (
@@ -120,10 +133,25 @@ export const ExecutiveTrackGauge: React.FC<{
             strokeLinecap="round"
           />
           {/* Needle */}
-          <g transform={`rotate(${needleAngle} 80 80)`}>
+          <g transform={`rotate(${rotationAngle} 80 80)`}>
             <line x1="80" y1="80" x2="25" y2="80" stroke="#0f172a" strokeWidth="2.5" strokeLinecap="round" />
-            <circle cx="80" cy="80" r="4.5" fill="#0f172a" />
+            <circle cx="80" cy="80" r="4.5" fill="#0f172a" stroke="#ffffff" strokeWidth="1.5" />
           </g>
+          {/* Active Target Indicator Bead on Track */}
+          <circle
+            cx={compactArcX}
+            cy={compactArcY}
+            r="5"
+            fill="#ffffff"
+            stroke="#0f172a"
+            strokeWidth="2"
+          />
+          <circle
+            cx={compactArcX}
+            cy={compactArcY}
+            r="2.5"
+            fill={statusConfig.color}
+          />
         </svg>
         <span className={`text-[10px] font-black tracking-wider uppercase px-2 py-0.5 rounded-md -mt-2 ${statusConfig.bgColor} ${statusConfig.textColor} border ${statusConfig.borderColor}`}>
           {statusConfig.text} · {clampedScore}%
@@ -174,14 +202,32 @@ export const ExecutiveTrackGauge: React.FC<{
           <text x="222" y="132" fill="#64748b" fontSize="9" fontWeight="700" textAnchor="middle">100%</text>
 
           {/* Needle Pointer */}
-          <g transform={`rotate(${needleAngle} 120 120)`}>
-            <polygon points="120,116 35,120 120,124" fill="#0f172a" />
+          <g transform={`rotate(${rotationAngle} 120 120)`}>
+            <polygon points="120,116 34,120 120,124" fill="#0f172a" />
             <circle cx="120" cy="120" r="7" fill="#0f172a" stroke="#ffffff" strokeWidth="2" />
+            <circle cx="120" cy="120" r="2.5" fill="#f8fafc" />
           </g>
+
+          {/* Active Target Indicator Bead on Arc */}
+          <circle
+            cx={normalArcX}
+            cy={normalArcY}
+            r="7.5"
+            fill="#ffffff"
+            stroke="#0f172a"
+            strokeWidth="2.5"
+            className="filter drop-shadow-sm"
+          />
+          <circle
+            cx={normalArcX}
+            cy={normalArcY}
+            r="3.5"
+            fill={statusConfig.color}
+          />
         </svg>
 
         {/* Center Readout */}
-        <div className="absolute bottom-0 left-1/2 -translate-x-1/2 flex flex-col items-center text-center">
+        <div className="absolute bottom-0 left-1/2 -translate-x-1/2 flex flex-col items-center text-center pointer-events-none">
           <div className="text-3xl font-black text-slate-900 tabular-nums tracking-tight">
             {clampedScore}<span className="text-base text-slate-400 font-bold">%</span>
           </div>

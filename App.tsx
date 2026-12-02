@@ -966,7 +966,7 @@ export const App: React.FC = () => {
   };
 
   const handleExportBackup = () => {
-    const data = { projects, settings, timestamp: Date.now() };
+    const data = { projects, settings, scratchTasks, activityLogs, timestamp: Date.now() };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -2693,7 +2693,15 @@ export const App: React.FC = () => {
         cloudStatus={cloudStatus}
         onOpenCloudSetup={() => setIsCloudSetupOpen(true)}
       />
-      <CloudSetupModal isOpen={isCloudSetupOpen} onClose={() => setIsCloudSetupOpen(false)} cloudStatus={cloudStatus} syncError={syncError} onDisconnect={handleDisconnectFirebase} onRestoreBackup={handleRestoreFromBackup} />
+      <CloudSetupModal 
+        isOpen={isCloudSetupOpen} 
+        onClose={() => setIsCloudSetupOpen(false)} 
+        cloudStatus={cloudStatus} 
+        syncError={syncError} 
+        onDisconnect={handleDisconnectFirebase} 
+        onRestoreBackup={handleRestoreFromBackup}
+        onExportBackup={handleExportBackup}
+      />
       <CreateProjectModal 
         isOpen={isCreatingProject} 
         onClose={() => setIsCreatingProject(false)} 
