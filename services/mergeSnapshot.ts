@@ -2,7 +2,7 @@ import {storeRows} from './collection';
 
 // Apply only the fields a user changed to the latest committed organisation data.
 const object = (v:any) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const equal = (a:any,b:any):boolean => Object.is(a,b) || (Array.isArray(a) && Array.isArray(b)
+export const equal = (a:any,b:any):boolean => Object.is(a,b) || (Array.isArray(a) && Array.isArray(b)
   ? a.length===b.length && a.every((v,i)=>equal(v,b[i]))
   : object(a) && object(b) && Object.keys(a).length===Object.keys(b).length && Object.keys(a).every(k=>equal(a[k],b[k])));
 
