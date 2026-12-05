@@ -613,7 +613,7 @@ export const App: React.FC = () => {
     [projects, selectedProjectId]
   );
 
-  const correspondence=useCorrespondence(currentOrgId,setSelectedProjectId);
+  const correspondence=useCorrespondence(currentOrgId,isEditingSubtask?.projectId || selectedProjectId,setSelectedProjectId);
   const openWorkTask=(id:string)=>{
     if(!activeProject) return;
     for(const m of activeProject.milestones){

@@ -3,7 +3,7 @@ import type {Project, ActivityLog} from '../types';
 import {applyWork,type Citation,type Issue} from '../services/projectWork';
 import {claimWork, editIssue, readWorkSource, reviewWork, syncWork,type SyncState,type WorkView} from '../services/workSync';
 
-export function useCorrespondence(org:string|null, select:(id:string)=>void) {
+export function useCorrespondence(org:string|null, displayed:string|null, select:(id:string)=>void) {
   const [state,setState]=useState<SyncState>({projects:{},errors:{}});
   const [busy,setBusy]=useState(false);
   const runner=useRef<(pid?:string, choices?:Record<string,string>)=>Promise<void>>(async()=>{});
@@ -11,6 +11,7 @@ export function useCorrespondence(org:string|null, select:(id:string)=>void) {
     let active=true;
     let queue=Promise.resolve();
     setState({projects:{},errors:{}});
+    setBusy(false);
     if(!org) {runner.current=async()=>{};return;}
     const run=(pid?:string,choices?:Record<string,string>)=>{
       queue=queue.then(async()=>{
@@ -18,8 +19,9 @@ export function useCorrespondence(org:string|null, select:(id:string)=>void) {
         setBusy(true);
         try {
           const claiming=claimWork(org);
-          if(claiming) {const project=await claiming; if(active) select(project);}
-          const result=await syncWork(org,pid,choices);
+          if(claiming) {const project=await claiming; if(active) select(project); if(project!==displayed) return;}
+          if(!displayed || !active) return;
+          const result=await syncWork(org,displayed,pid,choices);
           if(active) setState(result);
         } catch(error) {
           if(active) setState({projects:{},errors:{all:error instanceof Error?error.message:'Could not load correspondence.'}});
@@ -31,7 +33,7 @@ export function useCorrespondence(org:string|null, select:(id:string)=>void) {
     void run();
     const timer=setInterval(()=>void run(),60000);
     return ()=>{active=false;clearInterval(timer);};
-  },[org,select]);
+  },[org,displayed,select]);
   return {state,busy,refresh:(pid?:string,choices?:Record<string,string>)=>runner.current(pid,choices)};
 }
 
