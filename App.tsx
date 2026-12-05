@@ -420,8 +420,8 @@ export const App: React.FC = () => {
         } else {
           setScratchTasks([]);
         }
-        if (data.activityLogs && Array.isArray(data.activityLogs)) {
-          setActivityLogs(data.activityLogs);
+        if (data.activityLogs && typeof data.activityLogs==='object') {
+          setActivityLogs(Array.isArray(data.activityLogs)?data.activityLogs:Object.values(data.activityLogs));
         } else {
           setActivityLogs([]);
         }
@@ -2503,7 +2503,7 @@ export const App: React.FC = () => {
                     </div>
                   </div>
 
-                  <ProjectCorrespondence project={activeProject} view={correspondence.state.projects[activeProject.id]}
+                  <ProjectCorrespondence project={activeProject} activityLogs={activityLogs} view={correspondence.state.projects[activeProject.id]}
                     error={correspondence.state.errors[activeProject.id] || correspondence.state.errors.all}
                     busy={correspondence.busy} refresh={correspondence.refresh} openTask={openWorkTask}/>
                   {/* MAP CANVAS */}

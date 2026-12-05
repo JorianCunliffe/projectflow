@@ -7,6 +7,7 @@ export interface Citation {
   confirmed_by?: string;
   corroborated?: boolean;
   level?: string;
+  issue_id?: string;
   quote: string;
   quoted: boolean;
   date: string;
@@ -25,6 +26,7 @@ export interface Issue {
   resolution: Citation | null;
   candidates: Citation[];
   version: string;
+  split_from?: string;
 }
 export interface WorkBatch {
   project: string;
@@ -39,12 +41,15 @@ interface Binding {
   version: string;
   machineStatus: string;
   imported: boolean;
+  importedTitle?: string;
+  importedCondition?: string;
   humanStatus?: boolean;
   closedByEvidence?: boolean;
 }
 export interface Ledger {
   version?: string;
   acknowledged?: boolean;
+  receiptSchema?: number;
   bindings?: Record<string,Binding>;
   activity?: string[];
   held?: Record<string,boolean>;
@@ -131,11 +136,15 @@ export function applyWork(project:Project, previous:Ledger, batch:WorkBatch, now
         log(task.id,task.name,'created','Created from project correspondence.');
       }
       binding = {task:task.id,version:'',machineStatus:task.status,imported};
+      if (imported) {binding.importedTitle=task.name;binding.importedCondition=task.description;}
+      else if(task.status==='Complete') binding.humanStatus=true;
       claimed.set(task.id,issue.id);
     }
     if (!task || !binding) continue;
     if (task.status !== binding.machineStatus) binding.humanStatus = true;
     if (binding.version !== issue.version) {
+      if (binding.importedTitle && task.name===binding.importedTitle) {task.name=issue.title;binding.importedTitle=issue.title;}
+      if (binding.importedCondition && task.description===binding.importedCondition) {task.description=issue.condition;binding.importedCondition=issue.condition;}
       if (!binding.humanStatus && issue.status === 'resolved' && issue.resolution && task.status !== 'Complete') {
         task.status = 'Complete'; task.completedAt = Date.parse(issue.resolution.date); binding.closedByEvidence=true;
         log(task.id,task.name,'updated','Closed using the resolving source in Project correspondence.');
@@ -165,6 +174,7 @@ export function applyWork(project:Project, previous:Ledger, batch:WorkBatch, now
     log('',project.name,'comment','Project correspondence activity added.');
   }
   const ledger:Ledger={version:batch.version,acknowledged:previous.version===batch.version && !logs.length && !!previous.acknowledged,bindings,activity:batch.activity.map(a=>a.id)};
+  if (previous.receiptSchema) ledger.receiptSchema=previous.receiptSchema;
   if (Object.keys(held).length) ledger.held=held;
   const changed = logs.length>0 || JSON.stringify(ledger)!==JSON.stringify(previous);
   return {changed,project:changed?{...project,milestones,updatedAt:now}:project,ledger,logs,ambiguous,
