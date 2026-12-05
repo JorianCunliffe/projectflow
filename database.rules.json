@@ -1,32 +1,39 @@
 {
   "rules": {
-    "invites": {
-      "$token": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!newData.exists() || (data.exists() ? true : root.child('users').child(auth.uid).child('orgId').val() === newData.child('orgId').val()))"
-      }
-    },
     "projects": {
       "$orgId": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child(auth.uid).child('orgId').val() === $orgId",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child(auth.uid).child('orgId').val() === $orgId"
+        ".read": "auth != null && root.child('users').child(auth.uid).child('orgId').val() === $orgId",
+        ".write": "auth != null && root.child('users').child(auth.uid).child('orgId').val() === $orgId && newData.exists()",
+        ".validate": "!data.child('writeRevision').exists() || (newData.child('writeRevision').isNumber() && newData.child('writeRevision').val() === data.child('writeRevision').val() + 1)"
       }
     },
     "users": {
       "$uid": {
-        ".read": "auth != null && $uid === auth.uid",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && $uid === auth.uid"
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && auth.uid === $uid && newData.child('orgId').isString() && (newData.child('orgId').val() === data.child('orgId').val() || (newData.child('orgId').val().matches(/^org_[0-9a-f]{16}$/) && !root.child('organizations').child(newData.child('orgId').val()).exists() && !root.child('projects').child(newData.child('orgId').val()).exists()) || (newData.child('inviteToken').isString() && root.child('invites').child(newData.child('inviteToken').val()).child('orgId').val() === newData.child('orgId').val() && (!root.child('invites').child(newData.child('inviteToken').val()).child('email').exists() || root.child('invites').child(newData.child('inviteToken').val()).child('email').val() === '' || (root.child('invites').child(newData.child('inviteToken').val()).child('email').isString() && auth.token.email != null && root.child('invites').child(newData.child('inviteToken').val()).child('email').val().toLowerCase() === auth.token.email.toLowerCase()))))"
       }
     },
     "organizations": {
       "$orgId": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child(auth.uid).child('orgId').val() === $orgId",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (root.child('users').child(auth.uid).child('orgId').val() === $orgId || !data.exists())"
+        ".read": "auth != null && root.child('users').child(auth.uid).child('orgId').val() === $orgId",
+        ".write": "auth != null && root.child('users').child(auth.uid).child('orgId').val() === $orgId && newData.exists()"
+      }
+    },
+    "invites": {
+      "$token": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && ((!data.exists() && newData.exists() && newData.child('orgId').val() === root.child('users').child(auth.uid).child('orgId').val() && newData.child('invitedBy').val() === auth.uid) || (data.exists() && !newData.exists() && data.child('orgId').val() === root.child('users').child(auth.uid).child('orgId').val()))"
       }
     },
     "accounts": {
       ".read": false,
       ".write": false
+    },
+    "projectWorkConnections": {
+      "$orgId": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child(auth.uid).child('orgId').val() === $orgId",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child(auth.uid).child('orgId').val() === $orgId"
+      }
     }
   }
 }

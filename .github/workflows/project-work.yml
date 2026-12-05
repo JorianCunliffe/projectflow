@@ -1,0 +1,25 @@
+name: Sync ProjectFlow correspondence
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: project-work-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: vars.PROJECTFLOW_WORK_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock --ignore-scripts --no-audit --no-fund
+      - run: node --import tsx scripts/sync-project-work.ts
+        env:
+          PROJECTFLOW_WORK_ACCOUNT: ${{ secrets.PROJECTFLOW_WORK_ACCOUNT }}
+

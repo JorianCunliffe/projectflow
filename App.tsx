@@ -1,3 +1,4 @@
+import {ProjectCorrespondence, TaskCorrespondence, useCorrespondence} from './components/ProjectCorrespondence';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import html2canvas from 'html2canvas';
 import { 
@@ -286,7 +287,12 @@ export const App: React.FC = () => {
   // Safety Locks
   const isRemoteUpdate = useRef(false);
   const isDbInitialized = useRef(false); // CRITICAL: Prevents overwriting DB with empty local state on load
-  const localUpdatedAt = useRef(0);
+  type WorkspaceData = Parameters<typeof firebaseService.save>[0];
+  const displayedBase = useRef<WorkspaceData | null>(null);
+  const localDirty = useRef(false);
+  const generation = useRef(0);
+  const receiveCloud = useRef<(value:any)=>void>(()=>{});
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
 
   // Mobile Detection
   useEffect(() => {
@@ -377,17 +383,16 @@ export const App: React.FC = () => {
     }
 
     setCloudStatus('syncing');
-
-    const unsubscribe = firebaseService.subscribe((data) => {
+    localDirty.current=false;
+    displayedBase.current=null;
+    const scope = ++generation.current;
+    const receive = (data:any) => {
+      if (scope!==generation.current || localDirty.current) return;
       setCloudStatus('connected');
       setSyncError(null);
       isDbInitialized.current = true; 
 
       if (data) {
-        // Prevent echo loop from Firebase triggering instantly after our writes
-        if (data.lastUpdated && Date.now() - localUpdatedAt.current < 2000) {
-           return;
-        }
 
         localStorage.setItem(BACKUP_KEY, JSON.stringify(data));
         isRemoteUpdate.current = true;
@@ -425,33 +430,44 @@ export const App: React.FC = () => {
         setProjects([]);
       }
       setIsDataLoaded(true);
-    }, (error) => {
+    };
+    receiveCloud.current=receive;
+    const unsubscribe = firebaseService.subscribe(receive, (error) => {
        console.error("Subscription Error:", error);
        setCloudStatus('error');
        setSyncError(error.message);
        setIsDataLoaded(true);
     });
 
-    return () => unsubscribe();
+    return () => { ++generation.current; unsubscribe(); };
   }, [currentOrgId, currentUser]);
 
   useEffect(() => {
     if (!isDataLoaded) return;
     if (firebaseService.isConfigured() && !isDbInitialized.current) return;
-    if (isRemoteUpdate.current) {
+    const desired={projects,settings,scratchTasks,activityLogs};
+    if (isRemoteUpdate.current || !displayedBase.current) {
       isRemoteUpdate.current = false;
+      displayedBase.current = desired;
       return;
     }
-
-    localUpdatedAt.current = Date.now();
+    localDirty.current=true;
+    const scope=generation.current;
+    let superseded=false;
 
     const saveData = async () => {
       if (firebaseService.isConfigured()) {
-        if (cloudStatus === 'error') return; 
+        if (!displayedBase.current || scope!==generation.current) return;
 
         setCloudStatus('syncing');
         try {
-          await firebaseService.save({ projects, settings, scratchTasks, activityLogs });
+          const saved=await firebaseService.save(desired,displayedBase.current,currentOrgId);
+          if (scope!==generation.current) return;
+          displayedBase.current=desired;
+          if (!superseded) {
+            localDirty.current=false;
+            receiveCloud.current(saved);
+          }
           setCloudStatus('connected');
           setSyncError(null);
         } catch (err: any) {
@@ -463,8 +479,8 @@ export const App: React.FC = () => {
       }
     };
 
-    const timer = setTimeout(saveData, 800);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(()=>{saveQueue.current=saveQueue.current.then(saveData,saveData);}, 800);
+    return () => {superseded=true;clearTimeout(timer);};
   }, [projects, settings, scratchTasks, activityLogs]);
 
   // Handle Deep Linking (Magic Links from Email)
@@ -596,6 +612,28 @@ export const App: React.FC = () => {
     projects.find(p => p.id === selectedProjectId), 
     [projects, selectedProjectId]
   );
+
+  const correspondence=useCorrespondence(currentOrgId,setSelectedProjectId);
+  const openWorkTask=(id:string)=>{
+    if(!activeProject) return;
+    for(const m of activeProject.milestones){
+      const sIdx=(m.subtasks || []).findIndex(t=>t.id===id);
+      if(sIdx>=0) {setIsEditingSubtask({projectId:activeProject.id,mId:m.id,sIdx});return;}
+    }
+  };
+  useEffect(()=>{
+    if(!isDataLoaded) return;
+    const params=new URLSearchParams(location.search);
+    const id=params.get('projectId');
+    if(!id || !projects.some(p=>p.id===id) || params.has('taskId')) return;
+    setSelectedProjectId(id);
+    const taskId=params.get('workTask');
+    if(taskId) for(const m of projects.find(p=>p.id===id)!.milestones){
+      const sIdx=(m.subtasks || []).findIndex(t=>t.id===taskId);
+      if(sIdx>=0) {setIsEditingSubtask({projectId:id,mId:m.id,sIdx});break;}
+    }
+    history.replaceState({},'',location.pathname);
+  },[isDataLoaded,projects]);
 
   const activeProjects = useMemo(() => 
     projects.filter(p => !p.isArchived),
@@ -2465,6 +2503,9 @@ export const App: React.FC = () => {
                     </div>
                   </div>
 
+                  <ProjectCorrespondence project={activeProject} view={correspondence.state.projects[activeProject.id]}
+                    error={correspondence.state.errors[activeProject.id] || correspondence.state.errors.all}
+                    busy={correspondence.busy} refresh={correspondence.refresh} openTask={openWorkTask}/>
                   {/* MAP CANVAS */}
                   <div 
                     ref={containerRef}
@@ -2736,6 +2777,7 @@ export const App: React.FC = () => {
              isOpen={!!isEditingSubtask}
              onClose={() => setIsEditingSubtask(null)}
              task={task}
+             topContent={<TaskCorrespondence view={correspondence.state.projects[project.id]} task={task.id}/>}
              milestoneName={milestone.name || 'Unknown'}
              projectName={project.name}
              projectTimeUnit={project.timeUnit || 'days'}

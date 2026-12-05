@@ -1,7 +1,7 @@
 import { Database, get, onValue, ref, set } from 'firebase/database';
 import { User } from 'firebase/auth';
 
-const classifier = 'https://hyperflow6.vercel.app';
+const classifier = import.meta.env.DEV && import.meta.env.VITE_HYPERFLOW_ORIGIN || 'https://hyperflow6.vercel.app';
 const pairing = /^#hyperflow-catalog=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
 let stop = () => {};
 
@@ -19,7 +19,9 @@ export function followCatalog(db: Database, user: User | null, organisation: str
 
   // Read committed cloud state. Local optimistic Firebase events can fire before a rejected save.
   async function read(field: string) {
-    const url = new URL(source + '/' + field + '.json');
+    const url = new URL(source);
+    url.pathname += '/' + field + '.json';
+    if(import.meta.env.DEV && import.meta.env.VITE_PROJECTFLOW_EMULATOR==='1') url.searchParams.set('ns','demo-projectflow-default-rtdb');
     url.searchParams.set('auth', await user!.getIdToken());
     const response = await fetch(url, {cache: 'no-store', referrerPolicy: 'no-referrer'});
     if (!response.ok) throw new Error('ProjectFlow could not read its saved project directory.');

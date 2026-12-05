@@ -1,0 +1,115 @@
+import React, {useEffect, useRef, useState} from 'react';
+import type {Project} from '../types';
+import {applyWork,type Citation} from '../services/projectWork';
+import {claimWork, readWorkSource, reviewWork, syncWork,type SyncState,type WorkView} from '../services/workSync';
+
+export function useCorrespondence(org:string|null, select:(id:string)=>void) {
+  const [state,setState]=useState<SyncState>({projects:{},errors:{}});
+  const [busy,setBusy]=useState(false);
+  const runner=useRef<(pid?:string, choices?:Record<string,string>)=>Promise<void>>(async()=>{});
+  useEffect(()=>{
+    let active=true;
+    let queue=Promise.resolve();
+    setState({projects:{},errors:{}});
+    if(!org) {runner.current=async()=>{};return;}
+    const run=(pid?:string,choices?:Record<string,string>)=>{
+      queue=queue.then(async()=>{
+        if(!active) return;
+        setBusy(true);
+        try {
+          const claiming=claimWork(org);
+          if(claiming) {const project=await claiming; if(active) select(project);}
+          const result=await syncWork(org,pid,choices);
+          if(active) setState(result);
+        } catch(error) {
+          if(active) setState({projects:{},errors:{all:error instanceof Error?error.message:'Could not load correspondence.'}});
+        } finally {if(active) setBusy(false);}
+      });
+      return queue;
+    };
+    runner.current=run;
+    void run();
+    const timer=setInterval(()=>void run(),60000);
+    return ()=>{active=false;clearInterval(timer);};
+  },[org,select]);
+  return {state,busy,refresh:(pid?:string,choices?:Record<string,string>)=>runner.current(pid,choices)};
+}
+
+const EvidenceContext=React.createContext<{org:string;pid:string}|null>(null);
+function Evidence({label,c}:{label:string;c:Citation}) {
+  const binding=React.useContext(EvidenceContext);
+  const [source,setSource]=useState<any>(null);
+  const [error,setError]=useState('');
+  useEffect(()=>{setSource(null);setError('');},[c.source_id,c.pointer,c.quote,binding?.pid]);
+  const open=async(event:React.MouseEvent)=>{
+    if(!binding || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    try {setSource(await readWorkSource(binding.org,binding.pid,c));setError('');}
+    catch(e){setSource(null);setError(e instanceof Error?e.message:'Source unavailable.');}
+  };
+  const url=new URL(c.url);
+  if(!['https:','http:'].includes(url.protocol)) return null;
+  return <div><a className="text-indigo-700 underline" href={url.href} onClick={open} target="_blank" rel="noreferrer">{label}</a>
+    {' · '}{new Date(c.date).toLocaleDateString()}{c.quoted?' · Quoted correspondence':''}
+    <blockquote className="border-l-2 pl-3 my-1 text-slate-700">{c.quote}</blockquote>
+    {error && <div role="alert">{error}</div>}
+    {source && <section role="dialog" aria-label="Source evidence" className="border bg-slate-50 p-3 rounded-lg">
+      <h4 className="font-semibold">{source.title}</h4><p>{source.sender?.name || source.sender?.address || source.source_type} · {new Date(source.date).toLocaleString()} · Revision {source.source_revision}</p>
+      <pre className="whitespace-pre-wrap">{source.passage.slice(0,source.passage.indexOf(source.quote))}<mark>{source.quote}</mark>{source.passage.slice(source.passage.indexOf(source.quote)+source.quote.length)}</pre>
+      <a className="underline" href={source.url} target="_blank" rel="noreferrer">Open archived original</a>
+      <button className="ml-3 underline" onClick={()=>setSource(null)}>Close evidence</button></section>}</div>;
+}
+
+export function TaskCorrespondence({view,task}:{view?:WorkView;task:string}) {
+  const issue=view?.batch.issues.find(i=>view.ledger.bindings?.[i.id]?.task===task);
+  if(!issue) return null;
+  return <EvidenceContext.Provider value={{org:view!.batch.organisation,pid:view!.batch.project}}><section className="rounded-lg border p-3 text-sm"><h3>Correspondence evidence</h3>
+    <p>{issue.condition}</p><Evidence label="Opening request" c={issue.opening}/>
+    {issue.resolution && <Evidence label="Open resolving source" c={issue.resolution}/>}</section></EvidenceContext.Provider>;
+}
+
+type Props={project:Project;view?:WorkView;error?:string;busy:boolean;refresh:(id?:string,choices?:Record<string,string>)=>Promise<void>;openTask:(id:string)=>void};
+export function ProjectCorrespondence({project,view,error,busy,refresh,openTask}:Props) {
+  const [choices,setChoices]=useState<Record<string,string>>({});
+  const [message,setMessage]=useState('');
+  if(!view && !error) return null;
+  if(!view) return <p role="alert">{error} <button onClick={()=>void refresh()}>Retry correspondence sync</button></p>;
+  const {batch,ledger,enabled}=view;
+  const preview=applyWork(project,ledger,batch,0,choices);
+  async function review(id:string,version:string,decision:string,c?:Citation) {
+    try {await reviewWork(batch.organisation,batch.project,id,version,decision,c);await refresh();setMessage('Decision saved.');}
+    catch(err){setMessage(err instanceof Error?err.message:'Could not save review.');}
+  }
+  return <EvidenceContext.Provider value={{org:batch.organisation,pid:batch.project}}><details className="border-y border-slate-200 bg-white px-4 py-2 max-h-[48vh] overflow-auto" open={!enabled || undefined}>
+    <summary className="cursor-pointer font-semibold">Project correspondence · {batch.issues.length} work items</summary>
+    <div className="flex flex-wrap gap-3 items-center my-2">
+      <button disabled={busy} onClick={()=>void refresh()} className="text-indigo-700 underline">Refresh evidence</button>
+      {(!enabled || preview.ambiguous.length>0) && <button disabled={busy} onClick={()=>void refresh(project.id,choices)}
+        className="bg-indigo-700 text-white rounded px-3 py-1">{enabled?'Apply selected matches':'Apply to project and sync future changes'}</button>}
+      <span role="status">{message || (enabled?'Automatic sync enabled':'Preview · Changes have not been applied')}</span>
+    </div>
+    {batch.issues.map(issue=>{
+      const binding=ledger.bindings?.[issue.id];
+      const task=project.milestones.flatMap(m=>m.subtasks || []).find(t=>t.id===binding?.task);
+      const status=task && (binding?.humanStatus || task.status!==binding.machineStatus) ? (task.status==='Complete'?'Closed manually':task.status+' · manually updated')
+        : issue.status==='resolved'?'Resolved':issue.status==='review'?'Needs review':'Open';
+      return <article className="border-t py-3 text-sm" key={issue.id}>
+        <strong>{status}</strong><h3 className="text-base font-semibold">{issue.title}</h3><p>{issue.condition}</p>
+        {issue.resolution && <p>{issue.resolution.confirmed_by?'Confirmed by a reviewer':issue.resolution.corroborated?'Closed from a quoted answer and corroborating correspondence':'Closed from source evidence'}</p>}
+        {issue.status==='review' && <p>Check the proposed evidence against the requested outcome before closing this task.</p>}
+        {issue.owner && <p>Responsible · {issue.owner}</p>}{issue.due && <p>Due · {issue.due}</p>}
+        {binding && task && <button className="text-indigo-700 underline" onClick={()=>openTask(task.id)}>Open project task</button>}
+        {preview.ambiguous.includes(issue.id) && <label>Choose matching task <select value={choices[issue.id] || ''} onChange={e=>setChoices({...choices,[issue.id]:e.target.value})}>
+          <option value="">Select a task</option>{project.milestones.flatMap(m=>m.subtasks || []).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}<option value="@new">Create a separate task</option>
+        </select></label>}
+        <Evidence label="Opening request" c={issue.opening}/>
+        {issue.resolution && <Evidence label="Open resolving source" c={issue.resolution}/>}
+        {!issue.resolution && issue.candidates.map((c,index)=><div key={index}><Evidence label="Review possible answer" c={c}/>
+          {c.level!=='conflict' && <button className="text-indigo-700 underline" onClick={()=>void review(issue.id,issue.version,'resolved',c)}>Confirm this resolution</button>}</div>)}
+        {(issue.resolution || issue.candidates.length>0) && <button className="ml-2 text-slate-700 underline" onClick={()=>void review(issue.id,issue.version,'open')}>{issue.resolution?'Reopen issue':'Keep open'}</button>}
+      </article>;
+    })}
+    {batch.activity.length>0 && <section><h3>Project activity</h3>{batch.activity.map(a=><div key={a.id}>{a.title}<Evidence label="Open source" c={a.source}/></div>)}</section>}
+  </details></EvidenceContext.Provider>;
+}
+
