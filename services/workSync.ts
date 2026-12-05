@@ -56,10 +56,10 @@ export async function reviewWork(org:string,pid:string,id:string,version:string,
     {version,decision,source_id:c?.source_id,pointer:c?.pointer,quote:c?.quote});
 }
 
-export async function syncWork(org:string,applyProject?:string,choices:Record<string,string>={}):Promise<SyncState> {
+export async function syncWork(org:string,displayed:string,applyProject?:string,choices:Record<string,string>={}):Promise<SyncState> {
   const connections:Connection[]=Object.values(await firebaseService.workConnections(org));
   const result:SyncState={projects:{},errors:{}};
-  for(const conn of connections) {
+  for(const conn of connections.filter(c=>c.project===displayed)) {
     const pid=conn.project, path=encodeURIComponent(pid);
     try {
       let ledger=await firebaseService.ledger(org,pid);
