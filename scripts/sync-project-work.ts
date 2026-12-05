@@ -49,9 +49,20 @@ for(const conn of Object.values(directory || {}) as {project:string;token:string
       if(!result.ok) throw Error(result.status===412?'Concurrent change. The next run will retry.':'Project write failed ('+result.status+').');
     }
     if(applied.snapshot!==current) await commit(applied.snapshot,snapshot.headers.get('etag')!);
-    const receipt=await fetch(projectPath+'/receipt',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
-      body:JSON.stringify({version:batch.version,tasks:applied.receipts,held:batch.issues.filter(i=>applied.snapshot.correspondence?.[storageKey(conn.project)]?.held?.[i.id] && !applied.receipts[i.id]).map(i=>i.id)})});
-    if(!receipt.ok) throw Error('Delivery receipt pending ('+receipt.status+').');
+    const held=batch.issues.filter(i=>applied.snapshot.correspondence?.[storageKey(conn.project)]?.held?.[i.id] && !applied.receipts[i.id]).map(i=>i.id);
+    const deliver=()=>fetch(projectPath+'/receipt',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({version:batch.version,tasks:applied.receipts,held})});
+    let receipt=await deliver();
+    if(receipt.status===409) {
+      const fresh=await fetch(projectPath,{headers});
+      if(fresh.ok && (await fresh.json()).version===batch.version) {
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        receipt=await deliver();
+      }
+    }
+    if(!receipt.ok) {
+      const detail=await receipt.json().catch(()=>({}));
+      throw Error('Delivery receipt pending ('+receipt.status+'). '+(typeof detail.detail==='string'?detail.detail.slice(0,160):'Will retry.'));
+    }
     const saved=await fetch(dbUrl(folder),{headers:{'X-Firebase-ETag':'true'}});
     if(!saved.ok) throw Error('Could not read back the project.');
     const latest=await saved.json(), id=storageKey(conn.project);
