@@ -21,7 +21,9 @@ export function useCorrespondence(org:string|null, displayed:string|null, select
           const claiming=claimWork(org);
           if(claiming) {const project=await claiming; if(active) select(project); if(project!==displayed) return;}
           if(!displayed || !active) return;
-          const result=await syncWork(org,displayed,pid,choices);
+          const result=await syncWork(org,displayed,pid,choices,view=>{
+            if(active) setState({projects:{[displayed]:view},errors:{}});
+          });
           if(active) setState(result);
         } catch(error) {
           if(active) setState({projects:{},errors:{all:error instanceof Error?error.message:'Could not load correspondence.'}});
@@ -62,7 +64,11 @@ function Evidence({label,c}:{label:string;c:Citation}) {
       <button className="ml-3 underline" onClick={()=>setSource(null)}>Close evidence</button></section>}</div>;
 }
 
-export function TaskCorrespondence({view,task}:{view?:WorkView;task:string}) {
+export function TaskCorrespondence({view,task,error,busy,retry}:{view?:WorkView;task:string;error?:string;busy:boolean;retry:()=>Promise<void>}) {
+  if(!view && task.startsWith('hf-')) {
+    if(error) return <p role="alert">{error} <button className="underline" onClick={()=>void retry()}>Retry loading evidence</button></p>;
+    if(busy) return <p role="status">Loading correspondence evidence…</p>;
+  }
   const issue=view?.batch.issues.find(i=>view.ledger.bindings?.[i.id]?.task===task);
   if(!issue) return null;
   return <EvidenceContext.Provider value={{org:view!.batch.organisation,pid:view!.batch.project}}><section className="rounded-lg border p-3 text-sm"><h3>Correspondence evidence</h3>

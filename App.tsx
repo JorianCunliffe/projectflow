@@ -2777,7 +2777,9 @@ export const App: React.FC = () => {
              isOpen={!!isEditingSubtask}
              onClose={() => setIsEditingSubtask(null)}
              task={task}
-             topContent={<TaskCorrespondence view={correspondence.state.projects[project.id]} task={task.id}/>}
+             topContent={<TaskCorrespondence view={correspondence.state.projects[project.id]} task={task.id}
+               error={correspondence.state.errors[project.id] || correspondence.state.errors.all}
+               busy={correspondence.busy} retry={correspondence.refresh}/>}
              milestoneName={milestone.name || 'Unknown'}
              projectName={project.name}
              projectTimeUnit={project.timeUnit || 'days'}

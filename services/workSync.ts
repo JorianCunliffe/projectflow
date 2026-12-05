@@ -56,7 +56,7 @@ export async function reviewWork(org:string,pid:string,id:string,version:string,
     {version,decision,source_id:c?.source_id,pointer:c?.pointer,quote:c?.quote});
 }
 
-export async function syncWork(org:string,displayed:string,applyProject?:string,choices:Record<string,string>={}):Promise<SyncState> {
+export async function syncWork(org:string,displayed:string,applyProject?:string,choices:Record<string,string>={},onPreview?:(view:WorkView)=>void):Promise<SyncState> {
   const connections:Connection[]=Object.values(await firebaseService.workConnections(org));
   const result:SyncState={projects:{},errors:{}};
   for(const conn of connections.filter(c=>c.project===displayed)) {
@@ -66,6 +66,7 @@ export async function syncWork(org:string,displayed:string,applyProject?:string,
       const batch:WorkBatch=await request(path,conn.token);
       if(batch.organisation!==org || batch.project!==pid) throw Error('Project connection mismatch.');
       result.projects[pid]={batch,ledger,enabled:conn.enabled};
+      onPreview?.(result.projects[pid]);
       const applying=pid===applyProject;
       if(conn.enabled || applying) {
         if(applying || ledger.version!==batch.version || !ledger.acknowledged || ledger.receiptSchema!==2) {
