@@ -32,61 +32,74 @@ async function readRevision() {
   if(!response.ok || !etag) throw Error('Could not load the project revision.');
   return {current:await response.json(),etag};
 }
-let revision:Awaited<ReturnType<typeof readRevision>> | undefined;
-let failures=0;
-for(const conn of Object.values(directory || {}) as {project:string;token:string;enabled:boolean}[]) {
-  if(!conn.enabled) continue;
-  try {
-    const headers={Authorization:'Bearer '+conn.token};
-    const projectPath=hf+'/v1/projectflow/work/'+encodeURIComponent(conn.project);
-    // All unchanged project reads can share the same earlier Firebase revision.
-    // Discard it before writes and on conflicts so retries always preserve later edits.
-    revision ??= await readRevision();
-    const {current,etag}=revision;
-    const previous=current.correspondence?.[storageKey(conn.project)];
-    const source=await fetch(projectPath,{headers});
-    if(!source.ok) throw Error('Project evidence unavailable ('+source.status+').');
-    const batch:WorkBatch=await source.json();
-    if(batch.project!==conn.project || batch.organisation!==org) throw Error('Project binding changed.');
-    if(previous?.version===batch.version && previous?.acknowledged && previous.receiptSchema===2) continue;
-    revision=undefined;
-    const applied=applyWorkSnapshot(current,batch,previous?.version || null,{},Date.now());
-    async function commit(data:any,etag:string) {
-      const target=dbUrl(folder);
-      target.searchParams.set('print','silent');
-      const result=await fetch(target,{method:'PUT',headers:{'Content-Type':'application/json','If-Match':etag},
-        body:JSON.stringify({...data,lastUpdated:Math.max(Date.now(),(data.lastUpdated || 0)+1),writeRevision:(data.writeRevision || 0)+1})});
-      if(!result.ok) throw Error(result.status===412?'Concurrent change. The next run will retry.':'Project write failed ('+result.status+').');
+type Connection={project:string;token:string;enabled:boolean};
+type Delivery={project:string;token:string;version:string;tasks:Record<string,string>;held:string[]};
+
+async function commit(data:any,etag:string) {
+  const result=await fetch(dbUrl(folder),{method:'PUT',headers:{'Content-Type':'application/json','If-Match':etag},
+    body:JSON.stringify({...data,lastUpdated:Math.max(Date.now(),(data.lastUpdated || 0)+1),writeRevision:(data.writeRevision || 0)+1})});
+  if(!result.ok) throw Error(result.status===412?'Concurrent ProjectFlow save.':'Project write failed ('+result.status+').');
+  await result.body?.cancel();
+}
+
+async function acknowledge(deliveries:Delivery[]) {
+  const accepted=await fetch(hf+'/v1/projectflow/work/receipts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(deliveries)});
+  if(!accepted.ok) throw Error('Portfolio receipt pending ('+accepted.status+').');
+  const confirmed=await accepted.json();
+  for(const entry of deliveries) {
+    if(confirmed[entry.project]?.applied!==Object.keys(entry.tasks).length || confirmed[entry.project]?.held!==entry.held.length)
+      throw Error('Receipt totals changed for a project.');
+  }
+  const {current,etag}=await readRevision();
+  let changed=false;
+  for(const entry of deliveries) {
+    const ledger=current.correspondence?.[storageKey(entry.project)];
+    if(ledger?.version!==entry.version || Object.entries(entry.tasks).some(([id,task])=>ledger.bindings?.[id]?.task!==task)
+        || entry.held.some(id=>!ledger.held?.[id] || ledger.bindings?.[id])) throw Error('Concurrent ProjectFlow save.');
+    if(!ledger.acknowledged || ledger.receiptSchema!==2) {
+      ledger.acknowledged=true;
+      ledger.receiptSchema=2;
+      changed=true;
     }
-    if(applied.snapshot!==current) await commit(applied.snapshot,etag);
-    const held=batch.issues.filter(i=>applied.snapshot.correspondence?.[storageKey(conn.project)]?.held?.[i.id] && !applied.receipts[i.id]).map(i=>i.id);
-    const deliver=()=>fetch(projectPath+'/receipt',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({version:batch.version,tasks:applied.receipts,held})});
-    let receipt=await deliver();
-    if(receipt.status===409) {
-      const fresh=await fetch(projectPath,{headers});
-      if(fresh.ok && (await fresh.json()).version===batch.version) {
-        await new Promise(resolve=>setTimeout(resolve,1500));
-        receipt=await deliver();
-      }
+  }
+  if(changed) await commit(current,etag);
+}
+
+async function syncPortfolio() {
+  const connections=(Object.values(directory || {}) as Connection[]).filter(c=>c.enabled);
+  if(!connections.length) return;
+  const {current,etag}=await readRevision();
+  let updated=current;
+  const deliveries:Delivery[]=[];
+  let failures=0;
+  for(const conn of connections) {
+    try {
+      const id=storageKey(conn.project);
+      const previous=updated.correspondence?.[id];
+      const source=await fetch(hf+'/v1/projectflow/work/'+encodeURIComponent(conn.project),{headers:{Authorization:'Bearer '+conn.token}});
+      if(!source.ok) throw Error('Project evidence unavailable ('+source.status+').');
+      const batch:WorkBatch=await source.json();
+      if(batch.project!==conn.project || batch.organisation!==org) throw Error('Project binding changed.');
+      if(previous?.version===batch.version && previous.acknowledged && previous.receiptSchema===2) continue;
+      const applied=applyWorkSnapshot(updated,batch,previous?.version || null,{},Date.now());
+      updated=applied.snapshot;
+      const held=batch.issues.filter(i=>updated.correspondence?.[id]?.held?.[i.id] && !applied.receipts[i.id]).map(i=>i.id);
+      deliveries.push({project:conn.project,token:conn.token,version:batch.version,tasks:applied.receipts,held});
+    } catch(error) {
+      failures++;
+      console.error(error instanceof Error?error.message:'Project import failed.');
     }
-    if(!receipt.ok) {
-      const detail=await receipt.json().catch(()=>({}));
-      throw Error('Delivery receipt pending ('+receipt.status+'). '+(typeof detail.detail==='string'?detail.detail.slice(0,160):'Will retry.'));
-    }
-    const saved=await fetch(dbUrl(folder),{headers:{'X-Firebase-ETag':'true'}});
-    if(!saved.ok) throw Error('Could not read back the project.');
-    const latest=await saved.json(), id=storageKey(conn.project);
-    if(latest.correspondence?.[id]?.version===batch.version && (!latest.correspondence[id].acknowledged || latest.correspondence[id].receiptSchema!==2)) {
-      latest.correspondence[id].acknowledged=true;
-      latest.correspondence[id].receiptSchema=2;
-      await commit(latest,saved.headers.get('etag')!);
-    }
-    console.log('Applied project work and recorded '+Object.keys(applied.receipts).length+' task receipts.');
-  } catch(error) {
-    revision=undefined;
-    failures++;
-    console.error(error instanceof Error?error.message:'Project import failed.');
+  }
+  if(updated!==current) await commit(updated,etag);
+  for(let offset=0;offset<deliveries.length;offset+=50) await acknowledge(deliveries.slice(offset,offset+50));
+  console.log('Checked '+connections.length+' projects and acknowledged '+deliveries.length+' updated projects.');
+  if(failures) throw Error(failures+' projects need another sync.');
+}
+for(let attempt=1;;attempt++) {
+  try {await syncPortfolio();break;}
+  catch(error) {
+    if(attempt>=3) throw error;
+    console.error(error instanceof Error?error.message:'Portfolio sync will retry.');
+    await new Promise(resolve=>setTimeout(resolve,attempt*2500));
   }
 }
-if(failures) process.exitCode=1;
-
