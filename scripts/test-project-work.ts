@@ -37,3 +37,15 @@ test('a delayed browser save preserves a concurrent import and rejects a simulta
   assert.deepEqual(merged.imported,later.imported);
   assert.throws(()=>mergeSnapshot(before,[{...before[0],notes:'My notes'}],later),/Concurrent edit/);
 });
+
+test('holds selected historical requests across retries while automatically importing new requests',()=>{
+  const held=applyWorkSnapshot(original,batch,null,{ask:'@hold'},100);
+  assert.deepEqual(held.receipts,{});
+  const next={...batch,version:'v2',issues:[issue,{...issue,id:'next',title:'Send signed deed'}]};
+  const newer=applyWorkSnapshot(held.snapshot,next,'v1',{},200);
+  assert.deepEqual(Object.keys(newer.receipts),['next']);
+  assert.ok(newer.snapshot.correspondence[storageKey('lake')].held.ask);
+  const released=applyWorkSnapshot(newer.snapshot,next,'v2',{ask:'@include'},300);
+  assert.deepEqual(Object.keys(released.receipts).sort(),['ask','next']);
+  assert.equal(released.snapshot.correspondence[storageKey('lake')].held,undefined);
+});
