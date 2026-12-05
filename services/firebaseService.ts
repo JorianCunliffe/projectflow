@@ -1,8 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import { followCatalog } from './hyperflowCatalog';
-import { getDatabase, ref as dbRef, set, onValue, get } from 'firebase/database';
+import { mergeSnapshot } from './mergeSnapshot';
+import { applyWorkSnapshot, storageKey, type Ledger, type WorkBatch } from './projectWork';
+import { getDatabase, ref as dbRef, set, onValue, get, runTransaction, connectDatabaseEmulator } from 'firebase/database';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { getAuth, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, User, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, User, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
 import { Project, AppSettings, ScratchTask, ActivityLog } from '../types';
 
 export const USE_MULTI_TENANT = true;
@@ -86,13 +88,17 @@ try {
   if (!isManuallyDisconnected) {
     // Check local storage first, otherwise use default
     const saved = localStorage.getItem(CONFIG_STORAGE_KEY);
-    const config = saved ? parseConfig(saved) : DEFAULT_CONFIG;
+    const emulator=import.meta.env.DEV && import.meta.env.VITE_PROJECTFLOW_EMULATOR==='1' && ['localhost','127.0.0.1'].includes(location.hostname);
+    const config = emulator ? {...DEFAULT_CONFIG, projectId:'demo-projectflow',apiKey:'demo-api-key',
+      databaseURL:'https://demo-projectflow-default-rtdb.firebaseio.com',authDomain:'demo-projectflow.firebaseapp.com'}
+      : saved ? parseConfig(saved) : DEFAULT_CONFIG;
     
     if (config && config.databaseURL) {
       const app = initializeApp(config);
       db = getDatabase(app);
       storage = getStorage(app);
       auth = getAuth(app);
+      if(emulator) {connectDatabaseEmulator(db,'127.0.0.1',9900);connectAuthEmulator(auth,'http://127.0.0.1:9901',{disableWarnings:true});}
       isConfigured = true;
 
       if (USE_MULTI_TENANT) {
@@ -127,7 +133,60 @@ try {
   console.error("Firebase Initialization Error:", e);
 }
 
+type WorkspaceData = { projects: Project[], settings: AppSettings, scratchTasks?: ScratchTask[], activityLogs?: ActivityLog[] };
+
+async function commitOrganisation(organisation:string, update:(current:any)=>any) {
+  if (!currentUser || currentOrgId!==organisation) throw Error('ProjectFlow organisation changed.');
+  const target=dbRef(db,'projects/'+organisation);
+  await get(target);
+  let unchanged=false;
+  const commit = await runTransaction(target, raw => {
+    unchanged=false;
+    if (currentOrgId!==organisation) return;
+    const current = raw || {};
+    const next = update(current);
+    if (next===current) {unchanged=true;return;}
+    return JSON.parse(JSON.stringify({...next,writeRevision:(current.writeRevision || 0)+1,lastUpdated:Math.max(Date.now(),(current.lastUpdated || 0)+1)}));
+  },{applyLocally:false});
+  if (!commit.committed && !unchanged) throw Error('The organisation changed. Reload the project.');
+  return commit.snapshot.val();
+}
+
 export const firebaseService = {
+  workConnections: async (org:string) => {
+    if (org !== currentOrgId || !currentUser) return {};
+    return (await get(dbRef(db,'projectWorkConnections/'+org))).val() || {};
+  },
+  connectWork: async (org:string,pid:string,token:string) => {
+    if (org !== currentOrgId || !currentUser) throw Error('Sign in to the project organisation.');
+    await set(dbRef(db,'projectWorkConnections/'+org+'/'+storageKey(pid)),{project:pid,token,enabled:false});
+  },
+  enableWork: async (org:string,pid:string) => {
+    if (org !== currentOrgId || !currentUser) throw Error('Organisation changed.');
+    await set(dbRef(db,'projectWorkConnections/'+org+'/'+storageKey(pid)+'/enabled'),true);
+  },
+  commitWork: async (batch:WorkBatch, expected:string | null, choices:Record<string,string>={}) => {
+    let receipts:Record<string,string> = {};
+    const now=Date.now();
+    await commitOrganisation(batch.organisation,current=>{
+      const result=applyWorkSnapshot(current,batch,expected,choices,now);
+      receipts=result.receipts;
+      return result.snapshot;
+    });
+    return receipts;
+  },
+  acknowledgeWork: async (org:string,pid:string,version:string) => {
+    if (!currentUser || currentOrgId!==org) throw Error('Organisation changed.');
+    await commitOrganisation(org,current=>{
+      const id=storageKey(pid), entry=current.correspondence?.[id];
+      if(entry?.version!==version || entry.acknowledged) return current;
+      return {...current,correspondence:{...current.correspondence,[id]:{...entry,acknowledged:true}}};
+    });
+  },
+  ledger: async (org:string,pid:string):Promise<Ledger> => {
+    if(!currentUser || currentOrgId!==org) throw Error('Organisation changed.');
+    return (await get(dbRef(db,'projects/'+org+'/correspondence/'+storageKey(pid)))).val() || {};
+  },
   isConfigured: () => isConfigured,
 
   configure: (configString: string) => {
@@ -267,6 +326,7 @@ export const firebaseService = {
          await set(userRef, {
            email: currentUser.email,
            orgId: orgId,
+           inviteToken: cleanToken,
            role: "member"
          });
          currentOrgId = orgId;
@@ -344,7 +404,7 @@ export const firebaseService = {
     }
   },
 
-  save: async (data: { projects: Project[], settings: AppSettings, scratchTasks?: ScratchTask[], activityLogs?: ActivityLog[] }) => {
+  save: async (data: WorkspaceData, baseline:WorkspaceData, organisation:string | null) => {
     if (!db) return;
     const cleanData = JSON.parse(JSON.stringify({
       projects: data.projects || [],
@@ -355,9 +415,15 @@ export const firebaseService = {
     }));
 
     if (USE_MULTI_TENANT) {
-       if (!currentUser || !currentOrgId) return;
-       const dataRef = dbRef(db, `projects/${currentOrgId}`);
-       await set(dataRef, cleanData);
+       if (!organisation) throw Error('Sign in to save project changes.');
+       return commitOrganisation(organisation,current=>{
+         const next={...current};
+         for (const field of ['projects','settings','scratchTasks','activityLogs'] as const) {
+           const value=mergeSnapshot(baseline[field],data[field],current[field],field);
+           if (value !== undefined) next[field]=value;
+         }
+         return next;
+       });
     } else {
        const dataRef = dbRef(db, `accounts/${ACCOUNT_ID}/projectflow_v1`);
        await set(dataRef, cleanData);
