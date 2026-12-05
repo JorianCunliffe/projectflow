@@ -49,3 +49,17 @@ test('holds selected historical requests across retries while automatically impo
   assert.deepEqual(Object.keys(released.receipts).sort(),['ask','next']);
   assert.equal(released.snapshot.correspondence[storageKey('lake')].held,undefined);
 });
+
+test('a Firebase ledger readback awaiting delivery needs no second project save',()=>{
+  const created=applyWorkSnapshot(original,{...batch,activity:[]},null,{},100).snapshot;
+  const id=storageKey('lake'), stored=created.correspondence[id];
+  const bindings=Object.fromEntries(Object.entries(stored.bindings).map(([key,b])=>
+    [key,Object.fromEntries(Object.entries(b as object).reverse())]));
+  created.correspondence[id]={bindings,version:stored.version,acknowledged:false};
+  assert.equal(applyWorkSnapshot(created,{...batch,activity:[]},'v1',{},200).snapshot,created);
+  const empty={...batch,issues:[],activity:[]};
+  const saved=applyWorkSnapshot(original,empty,null,{},300).snapshot;
+  delete saved.correspondence[id].activity;
+  delete saved.correspondence[id].bindings;
+  assert.equal(applyWorkSnapshot(saved,empty,'v1',{},400).snapshot,saved);
+});

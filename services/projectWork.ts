@@ -1,4 +1,5 @@
 import {storeRows} from './collection';
+import {equal} from './mergeSnapshot';
 import type { ActivityLog, Milestone, Project, Subtask } from '../types';
 
 export interface Citation {
@@ -169,14 +170,16 @@ export function applyWork(project:Project, previous:Ledger, batch:WorkBatch, now
     }
     bindings[id]={...b,version:'withdrawn',machineStatus:task?.status || b.machineStatus};
   }
-  const known = new Set(previous.activity || []);
+  const known = new Set(list(previous.activity));
   for (const item of batch.activity) if (!known.has(item.id)) {
     log('',project.name,'comment','Project correspondence activity added.');
   }
   const ledger:Ledger={version:batch.version,acknowledged:previous.version===batch.version && !logs.length && !!previous.acknowledged,bindings,activity:batch.activity.map(a=>a.id)};
   if (previous.receiptSchema) ledger.receiptSchema=previous.receiptSchema;
   if (Object.keys(held).length) ledger.held=held;
-  const changed = logs.length>0 || JSON.stringify(ledger)!==JSON.stringify(previous);
+  // Firebase orders object keys and omits empty collections on readback.
+  const restored={...previous,bindings:previous.bindings || {},activity:list(previous.activity)};
+  const changed = logs.length>0 || !equal(ledger,restored);
   return {changed,project:changed?{...project,milestones,updatedAt:now}:project,ledger,logs,ambiguous,
     receipts:Object.fromEntries(Object.entries(bindings).filter(([id,b])=>current.has(id)&&b.version!=='withdrawn'&&tasks.some(t=>t.id===b.task)).map(([id,b])=>[id,b.task]))};
 }
