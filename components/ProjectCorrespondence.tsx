@@ -84,7 +84,8 @@ export function ProjectCorrespondence({project,view,error,busy,refresh,openTask}
     <summary className="cursor-pointer font-semibold">Project correspondence · {batch.issues.length} work items</summary>
     <div className="flex flex-wrap gap-3 items-center my-2">
       <button disabled={busy} onClick={()=>void refresh()} className="text-indigo-700 underline">Refresh evidence</button>
-      {(!enabled || preview.ambiguous.length>0) && <button disabled={busy} onClick={()=>void refresh(project.id,choices)}
+      {!enabled && <button className="underline" onClick={()=>setChoices(Object.fromEntries(batch.issues.map(i=>[i.id,'@hold'])))}>Clear task selection</button>}
+      {(!enabled || preview.ambiguous.length>0 || Object.keys(choices).some(id=>ledger.held?.[id] && choices[id]!=='@hold')) && <button disabled={busy} onClick={()=>void refresh(project.id,choices)}
         className="bg-indigo-700 text-white rounded px-3 py-1">{enabled?'Apply selected matches':'Apply to project and sync future changes'}</button>}
       <span role="status">{message || (enabled?'Automatic sync enabled':'Preview · Changes have not been applied')}</span>
     </div>
@@ -94,7 +95,12 @@ export function ProjectCorrespondence({project,view,error,busy,refresh,openTask}
       const status=task && (binding?.humanStatus || task.status!==binding.machineStatus) ? (task.status==='Complete'?'Closed manually':task.status+' · manually updated')
         : issue.status==='resolved'?'Resolved':issue.status==='review'?'Needs review':'Open';
       return <article className="border-t py-3 text-sm" key={issue.id}>
-        <strong>{status}</strong><h3 className="text-base font-semibold">{issue.title}</h3><p>{issue.condition}</p>
+        {!binding && (!enabled || ledger.held?.[issue.id]) && <label className="flex gap-2 items-center py-1">
+          <input type="checkbox" aria-label={'Add task · '+issue.title}
+            checked={choices[issue.id] ? choices[issue.id]!=='@hold' : !ledger.held?.[issue.id]}
+            onChange={evt=>setChoices({...choices,[issue.id]:evt.target.checked?'@include':'@hold'})}/>
+          {enabled?'Add this held request to project tasks':'Add to project tasks'}</label>}
+        <strong>{ledger.held?.[issue.id] && !binding?'Held for review':status}</strong><h3 className="text-base font-semibold">{issue.title}</h3><p>{issue.condition}</p>
         {issue.resolution && <p>{issue.resolution.confirmed_by?'Confirmed by a reviewer':issue.resolution.corroborated?'Closed from a quoted answer and corroborating correspondence':'Closed from source evidence'}</p>}
         {issue.status==='review' && <p>Check the proposed evidence against the requested outcome before closing this task.</p>}
         {issue.owner && <p>Responsible · {issue.owner}</p>}{issue.due && <p>Due · {issue.due}</p>}

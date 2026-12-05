@@ -47,6 +47,7 @@ export interface Ledger {
   acknowledged?: boolean;
   bindings?: Record<string,Binding>;
   activity?: string[];
+  held?: Record<string,boolean>;
 }
 export const storageKey = (value: string) => btoa(Array.from(new TextEncoder().encode(value), b => String.fromCharCode(b)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
 const normal = (s:string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -84,6 +85,7 @@ export function applyWork(project:Project, previous:Ledger, batch:WorkBatch, now
   const milestones = list(project.milestones).map(m => ({...m,subtasks:list(m.subtasks).map(s=>({...s}))}));
   const tasks = milestones.flatMap(m=>m.subtasks);
   const bindings = {...previous.bindings};
+  const held={...previous.held};
   const logs:ActivityLog[] = [];
   const ambiguous:string[] = [];
   const log = (id:string, name:string, action:ActivityLog['action'], details:string) => {
@@ -92,6 +94,11 @@ export function applyWork(project:Project, previous:Ledger, batch:WorkBatch, now
   const claimed = new Map(Object.entries(bindings).map(([issue,b])=>[b.task,issue]));
   for (const issue of batch.issues) {
     const prior = bindings[issue.id];
+    if (!prior) {
+      if (choices[issue.id]==='@hold') held[issue.id]=true;
+      else if (choices[issue.id]) delete held[issue.id];
+      if (held[issue.id]) continue;
+    }
     let binding = prior ? {...prior} : undefined;
     let task = tasks.find(t => t.id === binding?.task);
     if (binding && !task) {
@@ -102,7 +109,7 @@ export function applyWork(project:Project, previous:Ledger, batch:WorkBatch, now
       const matches = tasks.filter(t=>taskTitle(t.name)===taskTitle(issue.title) && !claimed.has(t.id)
         && (!issue.owner || !t.assignedTo || normal(t.assignedTo)===normal(issue.owner)));
       const choice = choices[issue.id];
-      if (choice && choice !== '@new') {
+      if (choice && choice !== '@new' && choice !== '@include') {
         task = tasks.find(t=>t.id===choice && !claimed.has(t.id));
         if (!task) throw Error('The selected task has changed. Preview again.');
       } else if (choice !== '@new' && matches.length > 1) { ambiguous.push(issue.id); continue; }
@@ -158,6 +165,7 @@ export function applyWork(project:Project, previous:Ledger, batch:WorkBatch, now
     log('',project.name,'comment','Project correspondence activity added.');
   }
   const ledger:Ledger={version:batch.version,acknowledged:previous.version===batch.version && !logs.length && !!previous.acknowledged,bindings,activity:batch.activity.map(a=>a.id)};
+  if (Object.keys(held).length) ledger.held=held;
   const changed = logs.length>0 || JSON.stringify(ledger)!==JSON.stringify(previous);
   return {changed,project:changed?{...project,milestones,updatedAt:now}:project,ledger,logs,ambiguous,
     receipts:Object.fromEntries(Object.entries(bindings).filter(([id,b])=>current.has(id)&&b.version!=='withdrawn'&&tasks.some(t=>t.id===b.task)).map(([id,b])=>[id,b.task]))};
