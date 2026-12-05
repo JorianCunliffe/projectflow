@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { followCatalog } from './hyperflowCatalog';
 import { getDatabase, ref as dbRef, set, onValue, get } from 'firebase/database';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { getAuth, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, User, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
@@ -28,6 +29,11 @@ let auth: any = null;
 let currentUser: User | null = null;
 let currentOrgId: string | null = null;
 let isConfigured = false;
+
+// Bind catalog publishing to the same authenticated organisation as the project view.
+window.addEventListener('firebase-auth-changed', () => {
+  if (db) followCatalog(db, currentUser, currentOrgId);
+});
 
 // specific parsing to handle the user pasting the raw JS object from Firebase console
 const parseConfig = (raw: string | null) => {
