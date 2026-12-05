@@ -65,6 +65,7 @@ export async function syncWork(org:string,applyProject?:string,choices:Record<st
       let ledger=await firebaseService.ledger(org,pid);
       const batch:WorkBatch=await request(path,conn.token);
       if(batch.organisation!==org || batch.project!==pid) throw Error('Project connection mismatch.');
+      result.projects[pid]={batch,ledger,enabled:conn.enabled};
       const applying=pid===applyProject;
       if(conn.enabled || applying) {
         if(applying || ledger.version!==batch.version || !ledger.acknowledged || ledger.receiptSchema!==2) {

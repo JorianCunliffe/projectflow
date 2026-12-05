@@ -122,6 +122,7 @@ export function ProjectCorrespondence({project,activityLogs,view,error,busy,refr
         className="bg-indigo-700 text-white rounded px-3 py-1">{enabled?'Apply selected matches':'Apply to project and sync future changes'}</button>}
       <span role="status">{message || (enabled?'Automatic sync enabled':'Preview · Changes have not been applied')}</span>
     </div>
+    {error && <p role="alert">Delivery pending · {error} <button className="underline" onClick={()=>void refresh()}>Retry delivery</button></p>}
     {enabled && <p className="text-sm">{Object.keys(ledger.bindings || {}).filter(id=>batch.issues.some(i=>i.id===id)).length} linked tasks · {Object.keys(ledger.held || {}).filter(id=>batch.issues.some(i=>i.id===id)).length} held for review · {batch.issues.filter(i=>i.status==='resolved' && i.resolution).length} evidence-backed resolutions</p>}
     {batch.issues.map(issue=>{
       const binding=ledger.bindings?.[issue.id];
