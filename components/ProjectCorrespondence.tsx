@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
-import type {Project} from '../types';
-import {applyWork,type Citation} from '../services/projectWork';
-import {claimWork, readWorkSource, reviewWork, syncWork,type SyncState,type WorkView} from '../services/workSync';
+import type {Project, ActivityLog} from '../types';
+import {applyWork,type Citation,type Issue} from '../services/projectWork';
+import {claimWork, editIssue, readWorkSource, reviewWork, syncWork,type SyncState,type WorkView} from '../services/workSync';
 
 export function useCorrespondence(org:string|null, select:(id:string)=>void) {
   const [state,setState]=useState<SyncState>({projects:{},errors:{}});
@@ -68,8 +68,41 @@ export function TaskCorrespondence({view,task}:{view?:WorkView;task:string}) {
     {issue.resolution && <Evidence label="Open resolving source" c={issue.resolution}/>}</section></EvidenceContext.Provider>;
 }
 
-type Props={project:Project;view?:WorkView;error?:string;busy:boolean;refresh:(id?:string,choices?:Record<string,string>)=>Promise<void>;openTask:(id:string)=>void};
-export function ProjectCorrespondence({project,view,error,busy,refresh,openTask}:Props) {
+function IssueReview({issue,org,pid,refresh,confirm}:{issue:Issue;org:string;pid:string;refresh:()=>Promise<void>;confirm:(c:Citation)=>Promise<void>}) {
+  const [query,setQuery]=useState('');
+  const [hits,setHits]=useState<Citation[]>([]);
+  const [parts,setParts]=useState(['','']);
+  const [message,setMessage]=useState('');
+  const [busy,setBusy]=useState(false);
+  async function submit(action:'evidence'|'split') {
+    setBusy(true);
+    try {
+      if(action==='evidence') {
+        const result=await editIssue(org,pid,issue.id,action,{q:query});
+        setHits(result.results);
+        setMessage(result.results.length?'':'No matching passage in later project sources.');
+      } else {
+        await editIssue(org,pid,issue.id,action,{version:issue.version,parts});
+        await refresh(); setMessage('Split into separate work items.');
+      }
+    } catch(e) {setMessage(e instanceof Error?e.message:'Review could not be saved.');}
+    finally {setBusy(false);}
+  }
+  return <details className="mt-2"><summary className="cursor-pointer text-indigo-700">Review this request</summary>
+    <label className="block mt-2">Find a later answer or completion record
+      <input className="border rounded p-1 mx-2" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Words from the source"/></label>
+    <button disabled={busy || query.trim().length<3} onClick={()=>void submit('evidence')} className="underline">Search later sources</button>
+    {hits.map((c,i)=><div key={i} className="my-2"><Evidence label="Inspect possible evidence" c={c}/><button className="underline" onClick={()=>void confirm(c)}>Use this passage to resolve</button></div>)}
+    {!issue.split_from && <details className="mt-2"><summary className="cursor-pointer">Split a compound request</summary>
+      <p>Select the wording for each distinct task from the opening request.</p>
+      {parts.map((part,i)=><label className="block" key={i}>Task {i+1}<input className="ml-2 border rounded p-1" value={part} onChange={e=>setParts(parts.map((p,j)=>i===j?e.target.value:p))}/></label>)}
+      {parts.length<6 && <button className="underline mr-3" onClick={()=>setParts([...parts,''])}>Add another task</button>}
+      <button className="underline" disabled={busy || parts.some(p=>p.trim().length<5)} onClick={()=>void submit('split')}>Save separate tasks</button></details>}
+    {message && <p role="status">{message}</p>}</details>;
+}
+
+type Props={project:Project;activityLogs:ActivityLog[];view?:WorkView;error?:string;busy:boolean;refresh:(id?:string,choices?:Record<string,string>)=>Promise<void>;openTask:(id:string)=>void};
+export function ProjectCorrespondence({project,activityLogs,view,error,busy,refresh,openTask}:Props) {
   const [choices,setChoices]=useState<Record<string,string>>({});
   const [message,setMessage]=useState('');
   if(!view && !error) return null;
@@ -89,18 +122,20 @@ export function ProjectCorrespondence({project,view,error,busy,refresh,openTask}
         className="bg-indigo-700 text-white rounded px-3 py-1">{enabled?'Apply selected matches':'Apply to project and sync future changes'}</button>}
       <span role="status">{message || (enabled?'Automatic sync enabled':'Preview · Changes have not been applied')}</span>
     </div>
+    {enabled && <p className="text-sm">{Object.keys(ledger.bindings || {}).filter(id=>batch.issues.some(i=>i.id===id)).length} linked tasks · {Object.keys(ledger.held || {}).filter(id=>batch.issues.some(i=>i.id===id)).length} held for review · {batch.issues.filter(i=>i.status==='resolved' && i.resolution).length} evidence-backed resolutions</p>}
     {batch.issues.map(issue=>{
       const binding=ledger.bindings?.[issue.id];
       const task=project.milestones.flatMap(m=>m.subtasks || []).find(t=>t.id===binding?.task);
       const status=task && (binding?.humanStatus || task.status!==binding.machineStatus) ? (task.status==='Complete'?'Closed manually':task.status+' · manually updated')
         : issue.status==='resolved'?'Resolved':issue.status==='review'?'Needs review':'Open';
+      const author=task && status==='Closed manually' ? activityLogs.filter(l=>l.projectId===project.id && l.taskId===task.id && l.userId!=='HyperFlow' && /status changed to complete/i.test(l.details || '')).sort((a,b)=>b.timestamp-a.timestamp)[0] : undefined;
       return <article className="border-t py-3 text-sm" key={issue.id}>
         {!binding && (!enabled || ledger.held?.[issue.id]) && <label className="flex gap-2 items-center py-1">
           <input type="checkbox" aria-label={'Add task · '+issue.title}
             checked={choices[issue.id] ? choices[issue.id]!=='@hold' : !ledger.held?.[issue.id]}
             onChange={evt=>setChoices({...choices,[issue.id]:evt.target.checked?'@include':'@hold'})}/>
           {enabled?'Add this held request to project tasks':'Add to project tasks'}</label>}
-        <strong>{ledger.held?.[issue.id] && !binding?'Held for review':status}</strong><h3 className="text-base font-semibold">{issue.title}</h3><p>{issue.condition}</p>
+        <strong>{ledger.held?.[issue.id] && !binding?'Held for review':status}</strong>{author && <span> · {author.userId} · {new Date(author.timestamp).toLocaleDateString()}</span>}<h3 className="text-base font-semibold">{issue.title}</h3><p>{issue.condition}</p>
         {issue.resolution && <p>{issue.resolution.confirmed_by?'Confirmed by a reviewer':issue.resolution.corroborated?'Closed from a quoted answer and corroborating correspondence':'Closed from source evidence'}</p>}
         {issue.status==='review' && <p>Check the proposed evidence against the requested outcome before closing this task.</p>}
         {issue.owner && <p>Responsible · {issue.owner}</p>}{issue.due && <p>Due · {issue.due}</p>}
@@ -112,6 +147,7 @@ export function ProjectCorrespondence({project,view,error,busy,refresh,openTask}
         {issue.resolution && <Evidence label="Open resolving source" c={issue.resolution}/>}
         {!issue.resolution && issue.candidates.map((c,index)=><div key={index}><Evidence label="Review possible answer" c={c}/>
           {c.level!=='conflict' && <button className="text-indigo-700 underline" onClick={()=>void review(issue.id,issue.version,'resolved',c)}>Confirm this resolution</button>}</div>)}
+        <IssueReview issue={issue} org={batch.organisation} pid={batch.project} refresh={()=>refresh()} confirm={c=>review(issue.id,issue.version,'resolved',c)}/>
         {(issue.resolution || issue.candidates.length>0) && <button className="ml-2 text-slate-700 underline" onClick={()=>void review(issue.id,issue.version,'open')}>{issue.resolution?'Reopen issue':'Keep open'}</button>}
       </article>;
     })}

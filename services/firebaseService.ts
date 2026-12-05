@@ -179,8 +179,8 @@ export const firebaseService = {
     if (!currentUser || currentOrgId!==org) throw Error('Organisation changed.');
     await commitOrganisation(org,current=>{
       const id=storageKey(pid), entry=current.correspondence?.[id];
-      if(entry?.version!==version || entry.acknowledged) return current;
-      return {...current,correspondence:{...current.correspondence,[id]:{...entry,acknowledged:true}}};
+      if(entry?.version!==version || (entry.acknowledged && entry.receiptSchema===2)) return current;
+      return {...current,correspondence:{...current.correspondence,[id]:{...entry,acknowledged:true,receiptSchema:2}}};
     });
   },
   ledger: async (org:string,pid:string):Promise<Ledger> => {

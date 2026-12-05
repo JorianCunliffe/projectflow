@@ -34,8 +34,18 @@ export async function readWorkSource(org:string, pid:string, citation:Citation) 
   const connections:Connection[]=Object.values(await firebaseService.workConnections(org));
   const conn=connections.find(x=>x.project===pid);
   if(!conn) throw Error('Connect this project first.');
-  const excerpt=new URL(citation.url).searchParams.get('excerpt') || '';
-  return request(encodeURIComponent(pid)+'/source?'+new URLSearchParams({sid:citation.source_id,pointer:citation.pointer,excerpt}),conn.token);
+  const params=new URL(citation.url).searchParams;
+  params.set('sid',citation.source_id);
+  if(citation.issue_id) params.set('issue_id',citation.issue_id);
+  return request(encodeURIComponent(pid)+'/source?'+params,conn.token);
+}
+
+export async function editIssue(org:string,pid:string,id:string,operation:'split'|'evidence',input:{q:string}|{version:string;parts:string[]}) {
+  const connections:Connection[]=Object.values(await firebaseService.workConnections(org));
+  const conn=connections.find(x=>x.project===pid);
+  if(!conn) throw Error('Connect this project first.');
+  const path=encodeURIComponent(pid)+'/issues/'+encodeURIComponent(id)+'/'+operation;
+  return 'q' in input ? request(path+'?'+new URLSearchParams({q:input.q}),conn.token) : request(path,conn.token,input);
 }
 
 export async function reviewWork(org:string,pid:string,id:string,version:string,decision:string,c?:Citation) {
@@ -57,9 +67,11 @@ export async function syncWork(org:string,applyProject?:string,choices:Record<st
       if(batch.organisation!==org || batch.project!==pid) throw Error('Project connection mismatch.');
       const applying=pid===applyProject;
       if(conn.enabled || applying) {
-        if(applying || ledger.version!==batch.version || !ledger.acknowledged) {
+        if(applying || ledger.version!==batch.version || !ledger.acknowledged || ledger.receiptSchema!==2) {
           const receipts=await firebaseService.commitWork(batch,ledger.version || null,applying?choices:{});
-          await request(path+'/receipt',conn.token,{version:batch.version,tasks:receipts});
+          ledger=await firebaseService.ledger(org,pid);
+          const held=batch.issues.filter(i=>ledger.held?.[i.id] && !receipts[i.id]).map(i=>i.id);
+          await request(path+'/receipt',conn.token,{version:batch.version,tasks:receipts,held});
           await firebaseService.acknowledgeWork(org,pid,batch.version);
           if(applying && !conn.enabled) await firebaseService.enableWork(org,pid);
           ledger=await firebaseService.ledger(org,pid);

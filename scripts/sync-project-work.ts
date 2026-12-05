@@ -41,7 +41,7 @@ for(const conn of Object.values(directory || {}) as {project:string;token:string
     if(!source.ok) throw Error('Project evidence unavailable ('+source.status+').');
     const batch:WorkBatch=await source.json();
     if(batch.project!==conn.project || batch.organisation!==org) throw Error('Project binding changed.');
-    if(previous?.version===batch.version && previous?.acknowledged) continue;
+    if(previous?.version===batch.version && previous?.acknowledged && previous.receiptSchema===2) continue;
     const applied=applyWorkSnapshot(current,batch,previous?.version || null,{},Date.now());
     async function commit(data:any,etag:string) {
       const result=await fetch(dbUrl(folder),{method:'PUT',headers:{'Content-Type':'application/json','If-Match':etag},
@@ -50,13 +50,14 @@ for(const conn of Object.values(directory || {}) as {project:string;token:string
     }
     if(applied.snapshot!==current) await commit(applied.snapshot,snapshot.headers.get('etag')!);
     const receipt=await fetch(projectPath+'/receipt',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
-      body:JSON.stringify({version:batch.version,tasks:applied.receipts})});
+      body:JSON.stringify({version:batch.version,tasks:applied.receipts,held:batch.issues.filter(i=>applied.snapshot.correspondence?.[storageKey(conn.project)]?.held?.[i.id] && !applied.receipts[i.id]).map(i=>i.id)})});
     if(!receipt.ok) throw Error('Delivery receipt pending ('+receipt.status+').');
     const saved=await fetch(dbUrl(folder),{headers:{'X-Firebase-ETag':'true'}});
     if(!saved.ok) throw Error('Could not read back the project.');
     const latest=await saved.json(), id=storageKey(conn.project);
-    if(latest.correspondence?.[id]?.version===batch.version && !latest.correspondence[id].acknowledged) {
+    if(latest.correspondence?.[id]?.version===batch.version && (!latest.correspondence[id].acknowledged || latest.correspondence[id].receiptSchema!==2)) {
       latest.correspondence[id].acknowledged=true;
+      latest.correspondence[id].receiptSchema=2;
       await commit(latest,saved.headers.get('etag')!);
     }
     console.log('Applied project work and recorded '+Object.keys(applied.receipts).length+' task receipts.');

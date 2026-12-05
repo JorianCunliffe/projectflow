@@ -1,6 +1,6 @@
 # Project correspondence
 
-The project panel previews work from the matched HyperFlow thread. Applying the preview creates or links native tasks. The opening request, dated answer and resolving passage are available on the panel and in the task editor. Evidence changes and retractions are reconciled on the next sync. The organisation's Firebase transaction commits before HyperFlow receives its delivery receipt.
+The project panel previews work from the matched HyperFlow thread. Select the historical requests to add. Held requests stay available for review while future requests sync automatically. Applying the preview creates or links native tasks. The opening request, dated answer and resolving passage are available on the panel and in the task editor. Use **Review this request** to find a later source or split a compound request into separately tracked tasks. Evidence changes and retractions are reconciled on the next sync. The organisation's Firebase transaction commits before HyperFlow receives its delivery receipt.
 
 Deploy the reviewed membership and revision rules from `database.rules.json` to the intended Realtime Database. Existing membership comes from the stored Firebase UID-to-organisation association. Joining another existing organisation requires an invitation. Grants for correspondence are stored under `projectWorkConnections/<org>`, readable only by a signed-in, nonanonymous member of that organisation.
 
