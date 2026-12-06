@@ -67,7 +67,7 @@ function Evidence({label,c}:{label:string;c:Citation}) {
 export function TaskCorrespondence({view,task,error,busy,retry}:{view?:WorkView;task:string;error?:string;busy:boolean;retry:()=>Promise<void>}) {
   if(!view && task.startsWith('hf-')) {
     if(error) return <p role="alert">{error} <button className="underline" onClick={()=>void retry()}>Retry loading evidence</button></p>;
-    if(busy) return <p role="status">Loading correspondence evidence…</p>;
+    if(busy) return <p role="status">Loading correspondence evidenceâ€¦</p>;
   }
   const issue=view?.batch.issues.find(i=>view.ledger.bindings?.[i.id]?.task===task);
   if(!issue) return null;

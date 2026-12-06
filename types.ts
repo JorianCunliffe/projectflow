@@ -112,39 +112,89 @@ export interface Project {
   valueAtCompletion?: number;
   profit?: number;
 
-  // Key Projected Cash Flow Milestones (Expected Overall Costs & Income in Thousands $'000s)
-  initialDeposit?: number;
-  initialDepositDate?: string; // YYYY-MM-DD
-  finalDeposit?: number;
-  finalDepositDate?: string; // YYYY-MM-DD
-  settlementFigure?: number;
-  settlementDate?: string; // YYYY-MM-DD
-  softCost?: number;
-  softCostDate?: string; // YYYY-MM-DD
-  holdingCost?: number;
-  holdingCostDate?: string; // YYYY-MM-DD
-  holdingCostNotes?: string;
-  buildCost?: number;
-  buildCostDate?: string; // YYYY-MM-DD
+  // Appointed Builder / Contractor reference (preserved for build insights)
   builderName?: string;
+
+  // Flag indicating legacy milestone figures have been unified into incomes[] and expenses[]
+  financialsUnified?: boolean;
+
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  initialDeposit?: number;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  initialDepositDate?: string;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  finalDeposit?: number;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  finalDepositDate?: string;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  settlementFigure?: number;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  settlementDate?: string;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  softCost?: number;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  softCostDate?: string;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  holdingCost?: number;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  holdingCostDate?: string;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  holdingCostNotes?: string;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  buildCost?: number;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  buildCostDate?: string;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
   buildCostNotes?: string;
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
   salePrice?: number;
-  salePriceDate?: string; // YYYY-MM-DD
-  
-  // Granular Incomes & Expenses (Expected & Actual Payments)
+  /** @deprecated Migrated into unified incomes[] / expenses[] ledger */
+  salePriceDate?: string;
+
+  // Unified Cash Flow Ledger (Projected & Paid Incomes & Expenses in full dollars $)
   incomes?: CashFlowItem[];
   expenses?: CashFlowItem[];
+
+  // Configurable Regular Payments (Income & Expense recurring schedules)
+  recurringPayments?: RecurringPayment[];
 }
+
+export type RecurringFrequency = 'monthly' | 'quarterly' | 'semi-annually' | 'annually';
+
+export interface RecurringPayment {
+  id: string;
+  type: 'income' | 'expense';
+  descriptor: string;
+  category: string;
+  amount: number; // In dollars ($)
+  gstType: 'INC' | 'EX'; // default 'INC'
+  frequency: RecurringFrequency;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+}
+
+export type MilestonePresetKey =
+  | 'salePrice'
+  | 'initialDeposit'
+  | 'finalDeposit'
+  | 'settlementFigure'
+  | 'softCost'
+  | 'holdingCost'
+  | 'buildCost';
 
 export interface CashFlowItem {
   id: string;
   category: string;
   description: string;
   date: string; // YYYY-MM-DD
-  amount: number; // In dollars
+  amount: number; // In dollars ($)
   gstType: 'INC' | 'EX'; // default 'INC'
   status?: 'projected' | 'paid'; // default 'projected'
   link?: string;
+  milestoneKey?: MilestonePresetKey;
+  duplicateDismissed?: boolean;
+  recurringPaymentId?: string;
+  recurringFrequency?: RecurringFrequency;
 }
 
 export interface CashFlowTransaction {
@@ -161,7 +211,10 @@ export interface CashFlowTransaction {
   amount: number; // full $ amount
   gstType?: 'INC' | 'EX';
   status?: 'projected' | 'paid';
-  source?: 'milestone' | 'itemized';
+  source?: 'unified' | 'milestone' | 'itemized';
+  milestoneKey?: MilestonePresetKey;
+  recurringPaymentId?: string;
+  recurringFrequency?: RecurringFrequency;
   link?: string;
   date: string; // YYYY-MM-DD
   timestamp: number;

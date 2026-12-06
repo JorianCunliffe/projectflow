@@ -394,7 +394,8 @@ export const App: React.FC = () => {
 
       if (data) {
 
-        localStorage.setItem(BACKUP_KEY, JSON.stringify(data));
+        try { localStorage.setItem(BACKUP_KEY + ':' + currentOrgId, JSON.stringify(data)); }
+        catch (error) { console.warn('Could not cache the latest cloud snapshot on this device.', error); }
         isRemoteUpdate.current = true;
         
         const migratedSettings = migrateSettings(data.settings);
@@ -588,7 +589,7 @@ export const App: React.FC = () => {
   }
 
   const handleRestoreFromBackup = () => {
-    const backup = localStorage.getItem(BACKUP_KEY);
+    const backup = localStorage.getItem(BACKUP_KEY + ':' + currentOrgId);
     if (!backup) {
       alert("No auto-backup found.");
       return;

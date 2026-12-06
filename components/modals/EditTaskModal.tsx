@@ -127,12 +127,14 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
   // Helper to format timestamp to YYYY-MM-DD for input[type="date"]
   const dateToInput = (ts?: number) => {
     if (!ts) return '';
-    return new Date(ts).toISOString().split('T')[0];
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
   };
 
   const formatDate = (date: Date | number | undefined) => {
     if (!date) return 'N/A';
     const d = new Date(date);
+    if (Number.isNaN(d.getTime())) return 'N/A';
     const day = String(d.getDate()).padStart(2, '0');
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const year = String(d.getFullYear()).slice(-2);

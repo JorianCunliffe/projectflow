@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Cloud, ShieldAlert, CheckCircle2, LogOut, History, Database, AlertTriangle, ArrowRight, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Cloud, ShieldAlert, CheckCircle2, LogOut, History, Database, AlertTriangle, ArrowRight, X, Download } from 'lucide-react';
 import { firebaseService } from '../../services/firebaseService';
 
 interface CloudSetupModalProps {
@@ -18,7 +18,33 @@ export const CloudSetupModal: React.FC<CloudSetupModalProps> = ({
   const [firebaseConfigInput, setFirebaseConfigInput] = useState('');
   const [configError, setConfigError] = useState<string | null>(null);
 
+  const [preMigrationBackup, setPreMigrationBackup] = useState<Awaited<ReturnType<typeof firebaseService.getPreMigrationBackup>>>(null);
+  const organisation = firebaseService.getCurrentOrgId();
+  useEffect(() => {
+    let active = true;
+    setPreMigrationBackup(null);
+    if (isOpen && organisation) {
+      firebaseService.getPreMigrationBackup().then(backup => { if (active) setPreMigrationBackup(backup); })
+        .catch(() => { if (active) setPreMigrationBackup(null); });
+    }
+    return () => { active = false; };
+  }, [isOpen, organisation, cloudStatus]);
+
   if (!isOpen) return null;
+
+  const handleDownloadPreMigrationBackup = () => {
+    if (!preMigrationBackup || preMigrationBackup.organisation !== organisation) return;
+    const blob = new Blob([JSON.stringify(preMigrationBackup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const dateTag = new Date(preMigrationBackup.backedUpAt || Date.now()).toISOString().split('T')[0];
+    link.download = `projectflow-v1-pre-migration-backup-${dateTag}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const handleSaveFirebaseConfig = () => {
     const success = firebaseService.configure(firebaseConfigInput);
@@ -60,109 +86,19 @@ export const CloudSetupModal: React.FC<CloudSetupModalProps> = ({
                 )}
                 
                 <h4 className="text-xl font-bold text-slate-800">
-                  {cloudStatus === 'error' ? 'Sync Paused - Error' : 'You are connected!'}
+                  {cloudStatus === 'error' ? 'Sync paused' : cloudStatus === 'syncing' ? 'Syncing with Firebase…' : cloudStatus === 'connected' ? 'You are connected!' : 'Waiting for Firebase'}
                 </h4>
                 
                 {cloudStatus === 'error' && (
-                  <div className="text-left bg-red-50/90 border border-red-200 rounded-2xl p-5 mt-4 space-y-4">
-                    <div className="flex items-start gap-3">
-                      <ShieldAlert className="text-red-600 shrink-0 mt-0.5" size={20} />
-                      <div>
-                        <h5 className="text-sm font-bold text-red-900">Firebase Permission Denied</h5>
-                        <p className="text-xs text-red-700 font-mono mt-1 break-all bg-red-100/60 p-2 rounded-lg border border-red-200">
-                          {syncError}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="text-xs text-slate-700 space-y-2 pt-2 border-t border-red-100">
-                      <p className="font-semibold text-slate-900">Why this happens:</p>
-                      <ul className="list-disc pl-5 space-y-1 text-slate-600">
-                        <li>Your Firebase Realtime Database 30-day Test Mode rules expired, or</li>
-                        <li>The Security Rules for multi-tenant projects haven't been published in your Firebase Console.</li>
-                      </ul>
-                    </div>
-
-                    {/* Step-by-Step Fix */}
-                    <div className="bg-white rounded-xl p-4 border border-red-200/60 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-900">How to fix in 60 seconds:</span>
-                        <a 
-                          href="https://console.firebase.google.com" 
-                          target="_blank" 
-                          rel="noreferrer"
-                          className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline inline-flex items-center gap-1"
-                        >
-                          Open Firebase Console &rarr;
-                        </a>
-                      </div>
-                      <ol className="text-xs text-slate-600 list-decimal pl-5 space-y-1">
-                        <li>Go to <strong>Firebase Console &gt; Build &gt; Realtime Database &gt; Rules</strong>.</li>
-                        <li>Paste either the <strong>Recommended Rules</strong> or <strong>Team Auth Rules</strong> below into the editor.</li>
-                        <li>Click <strong>Publish</strong>, then return here and reload.</li>
-                      </ol>
-
-                      {/* Copy Rules Button */}
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const rulesJson = JSON.stringify({
-                              "rules": {
-                                "invites": {
-                                  "$token": {
-                                    ".read": "auth != null",
-                                    ".write": "auth != null"
-                                  }
-                                },
-                                "projects": {
-                                  "$orgId": {
-                                    ".read": "auth != null",
-                                    ".write": "auth != null"
-                                  }
-                                },
-                                "users": {
-                                  "$uid": {
-                                    ".read": "auth != null",
-                                    ".write": "auth != null"
-                                  }
-                                },
-                                "organizations": {
-                                  "$orgId": {
-                                    ".read": "auth != null",
-                                    ".write": "auth != null"
-                                  }
-                                },
-                                "accounts": {
-                                  ".read": false,
-                                  ".write": false
-                                }
-                              }
-                            }, null, 2);
-                            navigator.clipboard.writeText(rulesJson);
-                            alert("Team Security Rules copied to clipboard! Paste them in Firebase Console > Realtime Database > Rules tab and click Publish.");
-                          }}
-                          className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold rounded-lg text-xs border border-indigo-200 transition-colors"
-                        >
-                          Copy Recommended Rules JSON
-                        </button>
-                        {onExportBackup && (
-                          <button
-                            type="button"
-                            onClick={onExportBackup}
-                            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-xs border border-emerald-200 transition-colors"
-                          >
-                            Export Safety Backup (JSON)
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{syncError || 'Firebase could not complete the sync.'}</p>
                 )}
 
-                <p className="text-slate-500 max-w-md mx-auto mt-4 text-xs">
-                  Your local workspace is currently active, but changes cannot sync to Firebase until rules allow access.
-                </p>
+                {cloudStatus === 'connected' && (
+                  <p className="text-slate-500 mt-3 text-sm">Project changes sync with your organisation in Firebase.</p>
+                )}
+                {cloudStatus === 'error' && onExportBackup && (
+                  <button onClick={onExportBackup} className="mt-3 text-indigo-700 font-semibold">Download current workspace</button>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-3 mt-5">
                   <button 
                     onClick={() => window.location.reload()}
@@ -179,7 +115,7 @@ export const CloudSetupModal: React.FC<CloudSetupModalProps> = ({
                 </div>
               </div>
 
-              <div className="border-t border-slate-100 pt-6 mt-6">
+              <div className="border-t border-slate-100 pt-6 mt-6 space-y-3">
                 <h5 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
                   <History size={18} className="text-indigo-600" /> Disaster Recovery
                 </h5>
@@ -197,6 +133,25 @@ export const CloudSetupModal: React.FC<CloudSetupModalProps> = ({
                     Restore Backup
                   </button>
                 </div>
+
+                {preMigrationBackup?.organisation === organisation && preMigrationBackup && (
+                  <div className="bg-indigo-50/60 p-4 rounded-xl border border-indigo-100 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-bold text-slate-800">Pre-Migration v1 Safety Snapshot</p>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Captured automatically before upgrading to ID-keyed Granular Sync on{' '}
+                        {new Date(preMigrationBackup.backedUpAt).toLocaleDateString()}.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadPreMigrationBackup}
+                      className="bg-white border border-indigo-200 hover:border-indigo-500 text-indigo-700 font-bold px-4 py-2 rounded-lg transition-colors whitespace-nowrap active:scale-95 text-xs flex items-center gap-1.5"
+                    >
+                      <Download size={14} /> Download JSON
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           ) : (

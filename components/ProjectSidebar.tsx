@@ -3,10 +3,16 @@ import {
   Activity, Calendar, Wand2, Banknote, AlertTriangle, Users, 
   CheckCircle2, Clock, DollarSign, TrendingUp, TrendingDown, 
   Hammer, X, ChevronRight, AlertCircle, ArrowUpRight, ArrowDownLeft,
-  Percent, Star, Flame, ShieldAlert, Sparkles, User, Briefcase, Layers
+  Percent, Star, Flame, ShieldAlert, Sparkles, User, Briefcase, Plus, Repeat
 } from 'lucide-react';
 import { AppSettings, Project, Subtask, Milestone } from '../types';
 import { getStatusBorderColor } from '../constants';
+import {
+  getProjectFinancialSummary,
+  formatCompactK,
+  getRecurringFrequencyLabel,
+  migrateProjectToNewCashFlow
+} from '../services/cashFlowExcelService';
 
 interface ProjectSidebarProps {
   stats: {
@@ -40,7 +46,6 @@ export const ProjectSidebar: React.FC<ProjectSidebarProps> = ({
   onClose
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'financials' | 'risks' | 'team'>('overview');
-  const [financialSubTab, setFinancialSubTab] = useState<'milestones' | 'progressive'>('milestones');
 
   // Flatten all subtasks with milestone references for deep analysis
   const taskAnalysis = useMemo(() => {
@@ -144,76 +149,61 @@ export const ProjectSidebar: React.FC<ProjectSidebarProps> = ({
     return { score: finalScore, label, colorClass, barColor };
   }, [bufferRemaining, projectTimeBuffer, progressPct, taskAnalysis]);
 
-  // Financial Calculations
+  // Unified Financial Calculations
   const financials = useMemo(() => {
     if (!project) return null;
 
-    const initialDep = project.initialDeposit || 0;
-    const finalDep = project.finalDeposit || 0;
-    const settlement = project.settlementFigure || 0;
-    const soft = project.softCost || 0;
-    const holding = project.holdingCost || 0;
-    const build = project.buildCost || 0;
-    const sale = project.salePrice || 0;
+    const unified = migrateProjectToNewCashFlow(project);
+    const summary = getProjectFinancialSummary(unified);
 
-    // Milestone figures: Initial high-level estimate
-    const milestoneCostsK = initialDep + finalDep + settlement + soft + holding + build;
-    const milestoneInflowK = sale;
-    const milestoneNetK = milestoneInflowK - milestoneCostsK;
-    const milestoneMarginPct = milestoneInflowK > 0 ? Math.round((milestoneNetK / milestoneInflowK) * 100) : 0;
-
-    // Progressive itemized tracking: separate and not added to milestones
-    const customExpensesK = (project.expenses || []).reduce((acc, exp) => acc + (Number(exp.amount) || 0), 0) / 1000;
-    const customIncomesK = (project.incomes || []).reduce((acc, inc) => acc + (Number(inc.amount) || 0), 0) / 1000;
-    const paidExpensesK = (project.expenses || []).filter(e => e.status === 'paid').reduce((acc, exp) => acc + (Number(exp.amount) || 0), 0) / 1000;
-    const paidIncomesK = (project.incomes || []).filter(i => i.status === 'paid').reduce((acc, inc) => acc + (Number(inc.amount) || 0), 0) / 1000;
-    const progressiveNetK = customIncomesK - customExpensesK;
-
-    // Upcoming cash flow transactions sorted chronologically
-    const milestoneTxs = [
-      { name: 'Initial Deposit', amountK: initialDep, date: project.initialDepositDate, type: 'outflow', source: 'milestone' },
-      { name: 'Final Deposit', amountK: finalDep, date: project.finalDepositDate, type: 'outflow', source: 'milestone' },
-      { name: 'Settlement Figure', amountK: settlement, date: project.settlementDate, type: 'outflow', source: 'milestone' },
-      { name: 'Soft Cost', amountK: soft, date: project.softCostDate, type: 'outflow', source: 'milestone' },
-      { name: 'Holding Cost', amountK: holding, date: project.holdingCostDate, type: 'outflow', notes: project.holdingCostNotes, source: 'milestone' },
-      { name: 'Build Cost', amountK: build, date: project.buildCostDate, type: 'outflow', builder: project.builderName, source: 'milestone' },
-      { name: 'Sale Price', amountK: sale, date: project.salePriceDate, type: 'inflow', source: 'milestone' },
-    ].filter(t => t.amountK > 0 || t.date);
-
-    const customIncomeTxs = (project.incomes || []).map(inc => ({
-      name: inc.description || inc.category || 'Income',
-      amountK: (Number(inc.amount) || 0) / 1000,
-      date: inc.date,
-      type: 'inflow',
-      status: inc.status || 'projected',
-      source: 'itemized'
-    })).filter(t => t.amountK > 0 || t.date);
-
-    const customExpenseTxs = (project.expenses || []).map(exp => ({
-      name: exp.description || exp.category || 'Expense',
-      amountK: (Number(exp.amount) || 0) / 1000,
-      date: exp.date,
-      type: 'outflow',
-      status: exp.status || 'projected',
-      source: 'itemized'
-    })).filter(t => t.amountK > 0 || t.date);
-
-    const transactions = [...milestoneTxs, ...customIncomeTxs, ...customExpenseTxs];
-
-    transactions.sort((a, b) => {
+    const transactions = [
+      ...(unified.incomes || []).map(inc => ({
+        id: inc.id,
+        name: inc.description || inc.category || 'Income',
+        category: inc.category || 'Income',
+        amount: Number(inc.amount) || 0,
+        date: inc.date || '',
+        type: 'inflow' as const,
+        status: inc.status || 'projected',
+        milestoneKey: inc.milestoneKey,
+        recurringFrequency: inc.recurringFrequency
+      })),
+      ...(unified.expenses || []).map(exp => ({
+        id: exp.id,
+        name: exp.description || exp.category || 'Expense',
+        category: exp.category || 'Expense',
+        amount: Number(exp.amount) || 0,
+        date: exp.date || '',
+        type: 'outflow' as const,
+        status: exp.status || 'projected',
+        milestoneKey: exp.milestoneKey,
+        recurringFrequency: exp.recurringFrequency
+      }))
+    ].sort((a, b) => {
+      if (!a.date && !b.date) return 0;
       if (!a.date) return 1;
       if (!b.date) return -1;
       return a.date.localeCompare(b.date);
     });
 
-    const nextUpcoming = transactions.find(t => t.date && t.date >= new Date().toISOString().split('T')[0]) || transactions[0];
+    const todayStr = new Date().toISOString().split('T')[0];
+    const nextUpcoming = transactions.find(t => t.date && t.date >= todayStr) || transactions[0];
+
+    const categoryBreakdown = [
+      { label: 'Deposits', amount: summary.categoryTotals.deposits },
+      { label: 'Settlement', amount: summary.categoryTotals.settlement },
+      { label: 'Soft Costs', amount: summary.categoryTotals.softCosts },
+      { label: 'Holding Costs', amount: summary.categoryTotals.holdingCosts },
+      { label: 'Build & Construction', amount: summary.categoryTotals.buildCosts, isBuild: true },
+      { label: 'Other Expenses', amount: summary.categoryTotals.otherExpenses }
+    ].filter(c => c.amount > 0);
 
     return {
-      initialDep, finalDep, settlement, soft, holding, build, sale,
-      milestoneCostsK, milestoneInflowK, milestoneNetK, milestoneMarginPct,
-      customExpensesK, customIncomesK, paidExpensesK, paidIncomesK, progressiveNetK,
-      milestoneTxs, customIncomeTxs, customExpenseTxs,
-      transactions, nextUpcoming
+      summary,
+      transactions,
+      nextUpcoming,
+      categoryBreakdown,
+      itemCount: transactions.length
     };
   }, [project]);
 
@@ -235,8 +225,8 @@ export const ProjectSidebar: React.FC<ProjectSidebarProps> = ({
       list.push(`⏳ Time buffer is running thin (${bufferRemaining} ${projectTimeUnit} remaining). Monitor critical path closely.`);
     }
 
-    if (financials && financials.build > 0 && !project?.builderName) {
-      list.push(`🔨 Build Cost allocated ($${financials.build}k), but builder contractor has not yet been appointed.`);
+    if (financials && financials.summary.buildCostTotal > 0 && !project?.builderName) {
+      list.push(`🔨 Build Cost allocated (${formatCompactK(financials.summary.buildCostTotal)}), but builder contractor has not yet been appointed.`);
     }
 
     if (taskAnalysis.unstaffed.length > 0) {
@@ -245,8 +235,8 @@ export const ProjectSidebar: React.FC<ProjectSidebarProps> = ({
 
     if (list.length === 0) {
       list.push(`✨ Project is executing smoothly! All milestones are pacing toward ${formatDate(stats.finishDate)}.`);
-      if (financials && financials.netCashFlowK > 0) {
-        list.push(`📈 Financial projections show a healthy projected net return of $${financials.netCashFlowK}k (${financials.marginPct}% margin).`);
+      if (financials && financials.summary.netProjected > 0) {
+        list.push(`📈 Financial projections show a healthy projected net return of ${formatCompactK(financials.summary.netProjected)} (${financials.summary.marginPct}% margin).`);
       }
     }
 
@@ -490,295 +480,192 @@ export const ProjectSidebar: React.FC<ProjectSidebarProps> = ({
           </>
         )}
 
-        {/* ===================== TAB 2: FINANCIALS & COSTS ===================== */}
+        {/* ===================== TAB 2: UNIFIED FINANCIALS ===================== */}
         {activeTab === 'financials' && (
           <div className="space-y-4">
-            {financials ? (
-              <>
-                {/* Financial Perspective Switcher */}
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setFinancialSubTab('milestones')}
-                    className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                      financialSubTab === 'milestones'
-                        ? 'bg-white text-indigo-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Layers size={13} />
-                    <span>Milestones (Estimate)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFinancialSubTab('progressive')}
-                    className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                      financialSubTab === 'progressive'
-                        ? 'bg-white text-emerald-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Banknote size={13} />
-                    <span>Progressive Items</span>
-                  </button>
+            {financials && project ? (
+              financials.itemCount === 0 ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 text-center space-y-3">
+                  <div className="w-10 h-10 rounded-lg bg-white border border-slate-200 flex items-center justify-center mx-auto text-slate-400">
+                    <Banknote size={18} />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold text-slate-800">No Cash Flow Entries Yet</p>
+                    <p className="text-[11px] text-slate-500">
+                      Add projected sales, deposits, settlement, or build costs to track this project&apos;s financial position.
+                    </p>
+                  </div>
+                  {onEditProject && (
+                    <button
+                      type="button"
+                      onClick={() => onEditProject(project)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus size={14} />
+                      <span>Add Cash Flow Item</span>
+                    </button>
+                  )}
                 </div>
-
-                {/* Sub-Tab 1: Milestones (Initial High-Level Estimate) */}
-                {financialSubTab === 'milestones' && (
-                  <div className="space-y-4">
-                    {/* Net Return & Margin Card */}
-                    <div className={`p-4 rounded-2xl border shadow-xs space-y-3 ${
-                      financials.milestoneNetK >= 0 ? 'bg-emerald-50/60 border-emerald-200' : 'bg-rose-50/60 border-rose-200'
-                    }`}>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                          Initial Milestone Estimate Return
-                        </span>
-                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                          financials.milestoneNetK >= 0 ? 'bg-emerald-200 text-emerald-900' : 'bg-rose-200 text-rose-900'
-                        }`}>
-                          {financials.milestoneMarginPct}% Margin
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block">Net Projected Milestone Yield</span>
-                        <div className={`text-2xl font-black ${
-                          financials.milestoneNetK >= 0 ? 'text-emerald-900' : 'text-rose-900'
-                        }`}>
-                          {financials.milestoneNetK >= 0 ? '+' : '-'}${Math.abs(financials.milestoneNetK).toLocaleString()}k
-                        </div>
-                        <span className="text-[11px] text-slate-500 font-medium">
-                          ${(Math.abs(financials.milestoneNetK) * 1000).toLocaleString()} expected net profit
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Milestone Capital Flow Overview (Inflows vs Outflows) */}
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="bg-rose-50/50 border border-rose-200 rounded-xl p-3">
-                        <div className="flex items-center gap-1 text-[10px] font-black text-rose-700 uppercase mb-1">
-                          <ArrowUpRight size={12} /> Expected Costs
-                        </div>
-                        <div className="text-lg font-black text-rose-950">
-                          ${financials.milestoneCostsK.toLocaleString()}k
-                        </div>
-                        <span className="text-[10px] text-rose-600 font-medium">Build, Holding & Deposits</span>
-                      </div>
-
-                      <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-3">
-                        <div className="flex items-center gap-1 text-[10px] font-black text-emerald-700 uppercase mb-1">
-                          <ArrowDownLeft size={12} /> Expected Revenue
-                        </div>
-                        <div className="text-lg font-black text-emerald-950">
-                          ${financials.milestoneInflowK.toLocaleString()}k
-                        </div>
-                        <span className="text-[10px] text-emerald-600 font-medium">Sale / Exit Price</span>
-                      </div>
-                    </div>
-
-                    {/* Dedicated Build Cost Focus Card */}
-                    <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-4 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                          <Hammer size={14} className="text-amber-600" />
-                          <span>Build & Construction Cost</span>
-                        </div>
-                        <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded-full">
-                          Hard Cost
-                        </span>
-                      </div>
-
-                      <div className="flex items-baseline justify-between pt-1">
-                        <div className="text-xl font-black text-amber-950">
-                          {financials.build > 0 ? `$${financials.build.toLocaleString()}k` : 'Not Specified'}
-                        </div>
-                        {financials.build > 0 && (
-                          <span className="text-xs text-amber-700 font-semibold">
-                            ${(financials.build * 1000).toLocaleString()}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="text-xs text-slate-600 space-y-1 pt-1 border-t border-amber-200/60 text-[11px]">
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">Target Milestone:</span>
-                          <span className="font-bold text-slate-700">{project?.buildCostDate ? formatDate(project.buildCostDate) : 'No date set'}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">Appointed Builder:</span>
-                          <span className="font-bold text-slate-800 truncate max-w-[150px]">{project?.builderName || 'Unassigned'}</span>
-                        </div>
-                        {project?.buildCostNotes && (
-                          <div className="text-[10px] text-slate-500 italic mt-1 bg-white/60 p-1.5 rounded">
-                            "{project.buildCostNotes}"
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Full Milestone Breakdown Items Table */}
-                    <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 space-y-2">
-                      <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">
-                        Milestone Figures Breakdown
+              ) : (
+                <>
+                  {/* Unified Net Projected Return Card */}
+                  <div className={`p-4 rounded-xl border space-y-2.5 ${
+                    financials.summary.netProjected >= 0
+                      ? 'bg-emerald-50/50 border-emerald-200'
+                      : 'bg-rose-50/50 border-rose-200'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Net Projected Return
                       </span>
-                      <div className="space-y-1.5 text-xs">
-                        <div className="flex justify-between items-center py-1 border-b border-slate-100">
-                          <span className="text-slate-600 font-medium">Initial Deposit</span>
-                          <span className="font-bold text-slate-900">${financials.initialDep}k</span>
-                        </div>
-                        <div className="flex justify-between items-center py-1 border-b border-slate-100">
-                          <span className="text-slate-600 font-medium">Final Deposit</span>
-                          <span className="font-bold text-slate-900">${financials.finalDep}k</span>
-                        </div>
-                        <div className="flex justify-between items-center py-1 border-b border-slate-100">
-                          <span className="text-slate-600 font-medium">Settlement Figure</span>
-                          <span className="font-bold text-slate-900">${financials.settlement}k</span>
-                        </div>
-                        <div className="flex justify-between items-center py-1 border-b border-slate-100">
-                          <span className="text-slate-600 font-medium">Soft Cost</span>
-                          <span className="font-bold text-slate-900">${financials.soft}k</span>
-                        </div>
-                        {financials.holding > 0 && (
-                          <div className="flex justify-between items-center py-1 border-b border-slate-100">
-                            <span className="text-slate-600 font-medium">Holding Cost</span>
-                            <span className="font-bold text-slate-900">${financials.holding}k</span>
-                          </div>
-                        )}
-                        <div className="flex justify-between items-center py-1 border-b border-slate-100">
-                          <span className="text-amber-800 font-bold flex items-center gap-1">
-                            <Hammer size={11} className="text-amber-600" /> Build Cost
+                      <span className={`text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-md border ${
+                        financials.summary.netProjected >= 0
+                          ? 'bg-white text-emerald-700 border-emerald-200'
+                          : 'bg-white text-rose-700 border-rose-200'
+                      }`}>
+                        {financials.summary.marginPct}% Margin
+                      </span>
+                    </div>
+                    <div>
+                      <div className={`text-2xl font-black tabular-nums ${
+                        financials.summary.netProjected >= 0 ? 'text-emerald-900' : 'text-rose-900'
+                      }`}>
+                        {financials.summary.netProjected >= 0 ? '+' : '-'}${Math.abs(financials.summary.netProjected).toLocaleString()}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 mt-1">
+                        <span>{financials.itemCount} unified {financials.itemCount === 1 ? 'entry' : 'entries'}</span>
+                        <span className="tabular-nums font-semibold text-slate-600">
+                          Actual: {financials.summary.netActual >= 0 ? '+' : '-'}{formatCompactK(Math.abs(financials.summary.netActual))}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Two-Column Inflow vs Outflow Cards */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-1">
+                      <div className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 uppercase tracking-wider">
+                        <ArrowDownLeft size={12} /> Total Income
+                      </div>
+                      <div className="text-base font-black text-slate-900 tabular-nums">
+                        {formatCompactK(financials.summary.totalIncome)}
+                      </div>
+                      <div className="text-[10px] text-slate-500 tabular-nums leading-snug">
+                        <span className="text-emerald-700 font-semibold">{formatCompactK(financials.summary.paidIncome)}</span> paid ·{' '}
+                        <span className="text-amber-700 font-semibold">{formatCompactK(financials.summary.projectedIncome)}</span> proj
+                      </div>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-1">
+                      <div className="flex items-center gap-1 text-[10px] font-bold text-rose-700 uppercase tracking-wider">
+                        <ArrowUpRight size={12} /> Total Expenses
+                      </div>
+                      <div className="text-base font-black text-slate-900 tabular-nums">
+                        {formatCompactK(financials.summary.totalExpenses)}
+                      </div>
+                      <div className="text-[10px] text-slate-500 tabular-nums leading-snug">
+                        <span className="text-rose-700 font-semibold">{formatCompactK(financials.summary.paidExpenses)}</span> paid ·{' '}
+                        <span className="text-amber-700 font-semibold">{formatCompactK(financials.summary.projectedExpenses)}</span> proj
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Category Summary Breakdown */}
+                  {financials.categoryBreakdown.length > 0 && (
+                    <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                          Expense Category Rollup
+                        </span>
+                        {project.builderName && (
+                          <span className="text-[10px] font-semibold text-amber-800 flex items-center gap-1 truncate max-w-[140px]" title={`Builder: ${project.builderName}`}>
+                            <Hammer size={11} className="text-amber-600 shrink-0" />
+                            <span className="truncate">{project.builderName}</span>
                           </span>
-                          <span className="font-black text-amber-900">${financials.build}k</span>
-                        </div>
-                        <div className="flex justify-between items-center py-1 pt-1.5 border-t border-slate-200 font-bold text-slate-900">
-                          <span>Total Expected Costs</span>
-                          <span>${financials.milestoneCostsK.toLocaleString()}k</span>
+                        )}
+                      </div>
+                      <div className="space-y-1 text-xs">
+                        {financials.categoryBreakdown.map((cat) => (
+                          <div key={cat.label} className="flex justify-between items-center py-1 border-b border-slate-200/70 last:border-b-0">
+                            <span className={`font-medium flex items-center gap-1.5 ${cat.isBuild ? 'text-amber-900 font-semibold' : 'text-slate-600'}`}>
+                              {cat.isBuild && <Hammer size={11} className="text-amber-600 shrink-0" />}
+                              {cat.label}
+                            </span>
+                            <span className="font-bold text-slate-900 tabular-nums">
+                              ${cat.amount.toLocaleString()}
+                            </span>
+                          </div>
+                        ))}
+                        <div className="flex justify-between items-center pt-1.5 mt-1 border-t border-slate-300 font-bold text-slate-900">
+                          <span>Total Expenses</span>
+                          <span className="tabular-nums">${financials.summary.totalExpenses.toLocaleString()}</span>
                         </div>
                       </div>
+                    </div>
+                  )}
+
+                  {/* Chronological Cash Flow Entries */}
+                  <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        Cash Flow Ledger ({financials.transactions.length})
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-medium">
+                        Chronological
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                      {financials.transactions.map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="flex justify-between items-center py-2 px-2.5 bg-white rounded-lg border border-slate-200 text-xs gap-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-800 truncate flex items-center gap-1.5">
+                              {tx.milestoneKey === 'buildCost' && (
+                                <Hammer size={11} className="text-amber-600 shrink-0" />
+                              )}
+                              {tx.recurringFrequency && (
+                                <Repeat size={11} className="text-indigo-500 shrink-0" />
+                              )}
+                              <span className="truncate">{tx.name}</span>
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                              {tx.category} · {tx.date || 'No date'}
+                              {tx.recurringFrequency ? ` · ${getRecurringFrequencyLabel(tx.recurringFrequency)}` : ''}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className={`font-bold tabular-nums block ${
+                              tx.type === 'inflow' ? 'text-emerald-700' : 'text-rose-700'
+                            }`}>
+                              {tx.type === 'inflow' ? '+' : '-'}${tx.amount.toLocaleString()}
+                            </span>
+                            <span className={`text-[10px] font-semibold ${
+                              tx.status === 'paid' ? 'text-emerald-600' : 'text-amber-600'
+                            }`}>
+                              {tx.status === 'paid' ? 'Paid' : 'Projected'}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                )}
 
-                {/* Sub-Tab 2: Progressive Items (Itemized Income & Expenses) */}
-                {financialSubTab === 'progressive' && (
-                  <div className="space-y-4">
-                    {/* Progressive Net Flow Card */}
-                    <div className={`p-4 rounded-2xl border shadow-xs space-y-3 ${
-                      financials.progressiveNetK >= 0 ? 'bg-emerald-50/60 border-emerald-200' : 'bg-rose-50/60 border-rose-200'
-                    }`}>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                          Progressive Net Cash Flow
-                        </span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-800">
-                          {(project?.incomes || []).length + (project?.expenses || []).length} Line Items
-                        </span>
-                      </div>
-                      <div>
-                        <div className={`text-2xl font-black ${
-                          financials.progressiveNetK >= 0 ? 'text-emerald-900' : 'text-rose-900'
-                        }`}>
-                          {financials.progressiveNetK >= 0 ? '+' : '-'}${Math.abs(financials.progressiveNetK).toFixed(1)}k
-                        </div>
-                        <span className="text-[11px] text-slate-500 font-medium">
-                          Itemized cash position (separate from milestone estimates)
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Inflows vs Outflows Cards */}
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-3">
-                        <div className="flex items-center gap-1 text-[10px] font-black text-emerald-700 uppercase mb-1">
-                          <ArrowDownLeft size={12} /> Total Incomes
-                        </div>
-                        <div className="text-base font-black text-emerald-950">
-                          ${financials.customIncomesK.toFixed(1)}k
-                        </div>
-                        <span className="text-[10px] text-emerald-600 font-medium">
-                          ${financials.paidIncomesK.toFixed(1)}k paid / ${(financials.customIncomesK - financials.paidIncomesK).toFixed(1)}k projected
-                        </span>
-                      </div>
-
-                      <div className="bg-rose-50/50 border border-rose-200 rounded-xl p-3">
-                        <div className="flex items-center gap-1 text-[10px] font-black text-rose-700 uppercase mb-1">
-                          <ArrowUpRight size={12} /> Total Expenses
-                        </div>
-                        <div className="text-base font-black text-rose-950">
-                          ${financials.customExpensesK.toFixed(1)}k
-                        </div>
-                        <span className="text-[10px] text-rose-600 font-medium">
-                          ${financials.paidExpensesK.toFixed(1)}k paid / ${(financials.customExpensesK - financials.paidExpensesK).toFixed(1)}k projected
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Progressive Line Items List */}
-                    <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">
-                          Progressive Entries ({(project?.incomes || []).length + (project?.expenses || []).length})
-                        </span>
-                        <span className="text-[10px] text-slate-500 font-bold">
-                          Projected vs Paid
-                        </span>
-                      </div>
-
-                      {(project?.incomes || []).length === 0 && (project?.expenses || []).length === 0 ? (
-                        <p className="text-xs text-slate-400 text-center py-4 italic">
-                          No progressive income or expense items entered yet.
-                        </p>
-                      ) : (
-                        <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                          {(project?.incomes || []).map((inc) => (
-                            <div key={inc.id} className="flex justify-between items-center py-1 px-2 bg-white rounded-lg border border-slate-200/60 text-xs">
-                              <div className="truncate mr-2">
-                                <span className="font-bold text-slate-800 block truncate">{inc.description || inc.category || 'Income'}</span>
-                                <span className="text-[10px] text-slate-400">{inc.date || 'No date'}</span>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <span className="font-black text-emerald-700 block">+${((Number(inc.amount) || 0) / 1000).toFixed(1)}k</span>
-                                <span className={`text-[9px] font-black px-1.5 py-0.2 rounded-full ${
-                                  inc.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                                }`}>
-                                  {inc.status === 'paid' ? 'Paid' : 'Projected'}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                          {(project?.expenses || []).map((exp) => (
-                            <div key={exp.id} className="flex justify-between items-center py-1 px-2 bg-white rounded-lg border border-slate-200/60 text-xs">
-                              <div className="truncate mr-2">
-                                <span className="font-bold text-slate-800 block truncate">{exp.description || exp.category || 'Expense'}</span>
-                                <span className="text-[10px] text-slate-400">{exp.date || 'No date'}</span>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <span className="font-black text-rose-700 block">-${((Number(exp.amount) || 0) / 1000).toFixed(1)}k</span>
-                                <span className={`text-[9px] font-black px-1.5 py-0.2 rounded-full ${
-                                  exp.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                                }`}>
-                                  {exp.status === 'paid' ? 'Paid' : 'Projected'}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Edit Financials Action Button */}
-                {onEditProject && (
-                  <button
-                    onClick={() => onEditProject(project)}
-                    className="w-full py-2.5 bg-slate-900 hover:bg-indigo-600 text-white font-bold text-xs rounded-xl transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer mt-2"
-                  >
-                    <Banknote size={14} />
-                    <span>Edit Project Costs in Settings</span>
-                  </button>
-                )}
-              </>
+                  {/* Manage Cash Flow Action Button */}
+                  {onEditProject && (
+                    <button
+                      type="button"
+                      onClick={() => onEditProject(project)}
+                      className="w-full py-2.5 bg-slate-900 hover:bg-indigo-600 text-white font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                    >
+                      <Banknote size={14} />
+                      <span>Manage Cash Flow in Settings</span>
+                    </button>
+                  )}
+                </>
+              )
             ) : (
               <div className="text-center py-10 text-slate-400 text-xs">
                 No financial projections configured.
