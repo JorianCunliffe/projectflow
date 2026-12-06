@@ -2,18 +2,17 @@ import express from "express";
 import path from "path";
 import cors from "cors";
 import { Resend } from "resend";
-import { createServer as createViteServer } from "vite";
 
 import { GoogleGenAI, Type } from "@google/genai";
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || 3000);
 
   app.use(cors());
   app.use(express.json());
 
-  const resend = new Resend(process.env.RESEND_API_KEY);
+
 
   app.post("/api/gemini/generateProjectStructure", async (req, res) => {
     try {
@@ -136,6 +135,7 @@ Provide an executive response in JSON with:
     try {
       const { to, subject, html } = req.body;
       
+      const resend = new Resend(process.env.RESEND_API_KEY);
       const { data, error } = await resend.emails.send({
         from: "automation@projectflow.online",
         to,
@@ -155,6 +155,7 @@ Provide an executive response in JSON with:
   });
 
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

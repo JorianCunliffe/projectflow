@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { followCatalog } from './hyperflowCatalog';
-import { mergeSnapshot } from './mergeSnapshot';
+import { deserializeFromCloud, isLegacyV1Data, mergeWorkspaceSave, type WorkspaceState } from './cloudSyncEngine';
 import { applyWorkSnapshot, storageKey, type Ledger, type WorkBatch } from './projectWork';
 import { getDatabase, ref as dbRef, set, onValue, get, runTransaction, connectDatabaseEmulator } from 'firebase/database';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -135,10 +135,11 @@ try {
 
 type WorkspaceData = { projects: Project[], settings: AppSettings, scratchTasks?: ScratchTask[], activityLogs?: ActivityLog[] };
 
-async function commitOrganisation(organisation:string, update:(current:any)=>any) {
+async function commitOrganisation(organisation:string, update:(current:any)=>any, backUpLegacy = false) {
   if (!currentUser || currentOrgId!==organisation) throw Error('ProjectFlow organisation changed.');
   const target=dbRef(db,'projects/'+organisation);
-  await get(target);
+  const snapshot = await get(target);
+  if (backUpLegacy && isLegacyV1Data(snapshot.val())) await migrationBackup(organisation, snapshot.val());
   let unchanged=false;
   const commit = await runTransaction(target, raw => {
     unchanged=false;
@@ -152,7 +153,41 @@ async function commitOrganisation(organisation:string, update:(current:any)=>any
   return commit.snapshot.val();
 }
 
+interface MigrationBackup {
+  organisation: string;
+  backedUpAt: number;
+  data: unknown;
+}
+
+// Store the first pre-migration snapshot away from the small localStorage cache.
+async function migrationBackup(organisation: string, candidate?: unknown): Promise<MigrationBackup | null> {
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open('projectflow-recovery', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('organisations');
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    return await new Promise<MigrationBackup | null>((resolve, reject) => {
+      const tx = database.transaction('organisations', candidate === undefined ? 'readonly' : 'readwrite');
+      const store = tx.objectStore('organisations');
+      const read = store.get(organisation);
+      let backup: MigrationBackup | null = null;
+      read.onsuccess = () => {
+        backup = read.result || null;
+        if (!backup && candidate !== undefined) {
+          backup = { organisation, backedUpAt: Date.now(), data: candidate };
+          store.add(backup, organisation);
+        }
+      };
+      tx.oncomplete = () => resolve(backup);
+      tx.onabort = () => reject(tx.error || Error('Could not store the pre-migration backup.'));
+    });
+  } finally { database.close(); }
+}
+
 export const firebaseService = {
+  getPreMigrationBackup: () => currentOrgId ? migrationBackup(currentOrgId) : Promise.resolve(null),
   workConnections: async (org:string) => {
     if (org !== currentOrgId || !currentUser) return {};
     return (await get(dbRef(db,'projectWorkConnections/'+org))).val() || {};
@@ -366,7 +401,7 @@ export const firebaseService = {
           // Map backend multi-tenant format if necessary, or just return them
           // Here we assume mapping is needed or they're stored directly as the legacy structure inside `projects/${orgId}`
           // To make it easy, assume `projects/${orgId}` contains the same structure as legacy `projectflow_v1`
-          callback(data);
+          callback(data ? { ...data, ...deserializeFromCloud(data) } as WorkspaceData : null);
         },
         (error) => {
           if (onError) onError(error);
@@ -416,14 +451,9 @@ export const firebaseService = {
 
     if (USE_MULTI_TENANT) {
        if (!organisation) throw Error('Sign in to save project changes.');
-       return commitOrganisation(organisation,current=>{
-         const next={...current};
-         for (const field of ['projects','settings','scratchTasks','activityLogs'] as const) {
-           const value=mergeSnapshot(baseline[field],data[field],current[field],field);
-           if (value !== undefined) next[field]=value;
-         }
-         return next;
-       });
+       const saved = await commitOrganisation(organisation,
+         current => mergeWorkspaceSave(current, baseline as WorkspaceState, data as WorkspaceState), true);
+       return saved ? deserializeFromCloud(saved) : null;
     } else {
        const dataRef = dbRef(db, `accounts/${ACCOUNT_ID}/projectflow_v1`);
        await set(dataRef, cleanData);

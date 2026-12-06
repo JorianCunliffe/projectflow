@@ -1,3 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 /* ProjectFlow Global CSS */
 @layer base {
   html, body {
