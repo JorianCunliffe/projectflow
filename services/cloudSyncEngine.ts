@@ -1,4 +1,4 @@
-import { mergeSnapshot } from './mergeSnapshot';
+import { equal, mergeSnapshot } from './mergeSnapshot';
 import { migrateProjectToNewCashFlow } from './cashFlowExcelService';
 import type {
   Project,
@@ -321,17 +321,35 @@ export const deserializeFromCloud = (rawData: any): {
   };
 };
 
-// Merge the user's changes against the current server revision while retaining integration metadata.
-export function mergeWorkspaceSave(raw: any, baseline: WorkspaceState, desired: WorkspaceState) {
-  const decoded = deserializeFromCloud(raw);
-  const previous = serializeToCloudV2(baseline);
-  const edited = serializeToCloudV2(desired);
-  const current = serializeToCloudV2({
-    ...decoded,
-    projects: decoded.projects.map(migrateProjectToNewCashFlow),
-    settings: decoded.settings as AppSettings || baseline.settings
+// Keep the persisted base separate from display IDs and defaults added when rendering.
+export function cloudBaseline(data: ReturnType<typeof deserializeFromCloud>, fallback: AppSettings) {
+  return serializeToCloudV2({
+    ...data,
+    projects: data.projects.map(migrateProjectToNewCashFlow),
+    settings: data.settings as AppSettings || fallback
   });
-  const merged = mergeSnapshot(previous, edited, current);
+}
+
+function applyDisplayedEdits(before: any, after: any, stored: any): any {
+  if (equal(before, after)) return stored;
+  if (!isPlainObject(before) || !isPlainObject(after)) return after;
+  const result = { ...stored };
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const value = applyDisplayedEdits(before[key], after[key], stored?.[key]);
+    if (value === undefined) delete result[key];
+    else result[key] = value;
+  }
+  return result;
+}
+
+export function prepareWorkspaceSave(baseline: WorkspaceState, desired: WorkspaceState, stored = serializeToCloudV2(baseline)) {
+  const edited: CloudV2Payload = applyDisplayedEdits(serializeToCloudV2(baseline), serializeToCloudV2(desired), stored);
+  return { stored, edited, fallback: baseline.settings };
+}
+
+export function mergeWorkspaceSave(raw: any, changes: ReturnType<typeof prepareWorkspaceSave>) {
+  const current = cloudBaseline(deserializeFromCloud(raw), changes.fallback);
+  const merged = mergeSnapshot(changes.stored, changes.edited, current);
   const result = { ...raw, schemaVersion: CLOUD_SCHEMA_VERSION };
   for (const key of ['projects', 'settings', 'scratchTasks', 'activityLogs'] as const) {
     if (merged[key] === undefined) delete result[key];

@@ -50,6 +50,7 @@ import {
   BarChart3
 } from 'lucide-react';
 import { geminiService } from './services/geminiService';
+import { cloudBaseline, prepareWorkspaceSave, type CloudV2Payload } from './services/cloudSyncEngine';
 import { firebaseService, USE_MULTI_TENANT } from './services/firebaseService';
 
 // Imported Components
@@ -289,6 +290,7 @@ export const App: React.FC = () => {
   const isDbInitialized = useRef(false); // CRITICAL: Prevents overwriting DB with empty local state on load
   type WorkspaceData = Parameters<typeof firebaseService.save>[0];
   const displayedBase = useRef<WorkspaceData | null>(null);
+  const storedBase = useRef<CloudV2Payload | undefined>(undefined);
   const localDirty = useRef(false);
   const generation = useRef(0);
   const receiveCloud = useRef<(value:any)=>void>(()=>{});
@@ -385,6 +387,7 @@ export const App: React.FC = () => {
     setCloudStatus('syncing');
     localDirty.current=false;
     displayedBase.current=null;
+    storedBase.current=undefined;
     const scope = ++generation.current;
     const receive = (data:any) => {
       if (scope!==generation.current || localDirty.current) return;
@@ -392,6 +395,7 @@ export const App: React.FC = () => {
       setSyncError(null);
       isDbInitialized.current = true; 
 
+      storedBase.current = data ? cloudBaseline(data, DEFAULT_SETTINGS) : undefined;
       if (data) {
 
         try { localStorage.setItem(BACKUP_KEY + ':' + currentOrgId, JSON.stringify(data)); }
@@ -462,8 +466,10 @@ export const App: React.FC = () => {
 
         setCloudStatus('syncing');
         try {
-          const saved=await firebaseService.save(desired,displayedBase.current,currentOrgId);
+          const changes = prepareWorkspaceSave(displayedBase.current, desired, storedBase.current);
+          const saved=await firebaseService.save(desired,changes,currentOrgId);
           if (scope!==generation.current) return;
+          storedBase.current=changes.edited;
           displayedBase.current=desired;
           if (!superseded) {
             localDirty.current=false;
@@ -1913,7 +1919,11 @@ export const App: React.FC = () => {
       {/* ERROR BANNER */}
       {syncError && cloudStatus === 'error' && (
         <div className="bg-red-600 text-white px-4 py-2 text-center text-sm font-bold flex items-center justify-center gap-2 animate-pulse z-[60]">
-          <ShieldAlert size={16} /> CRITICAL SYNC ERROR: Data is NOT saving to cloud. ({syncError})
+          <ShieldAlert size={16} />
+          {syncError.startsWith('Concurrent edit to ')
+            ? 'Cloud save paused. An item you edited also changed in the cloud. Download your edits before reopening the project.'
+            : syncError}
+          <button onClick={handleExportBackup} className="underline ml-2 hover:text-red-100">Download current edits</button>
           <button onClick={() => setIsCloudSetupOpen(true)} className="underline ml-2 hover:text-red-100">Check Settings</button>
         </div>
       )}
