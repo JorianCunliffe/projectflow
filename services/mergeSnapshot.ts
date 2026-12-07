@@ -9,6 +9,12 @@ export const equal = (a:any,b:any):boolean => Object.is(a,b) || (Array.isArray(a
 export function mergeSnapshot(base:any, desired:any, current:any, path='workspace'):any {
   if (equal(base,desired)) return current;
   if (equal(desired,current)) return current;
+  // Firebase omits empty maps. Deleting the last displayed row must preserve rows added since load.
+  if (desired === undefined && object(base) && object(current) &&
+      Object.values(base).length > 0 && Object.values(base).every((row:any) => object(row) && typeof row.id === 'string')) {
+    const remaining = mergeSnapshot(base, {}, current, path);
+    return Object.keys(remaining).length ? remaining : undefined;
+  }
   if (Array.isArray(desired) || Array.isArray(base)) {
     const rows = (v:any) => v == null ? [] : Array.isArray(v) ? v.filter(Boolean)
       : object(v) ? Object.values(v).filter(Boolean) : null;

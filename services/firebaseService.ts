@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { followCatalog } from './hyperflowCatalog';
-import { deserializeFromCloud, isLegacyV1Data, mergeWorkspaceSave, type WorkspaceState } from './cloudSyncEngine';
+import { deserializeFromCloud, isLegacyV1Data, mergeWorkspaceSave, type prepareWorkspaceSave, type WorkspaceState } from './cloudSyncEngine';
 import { applyWorkSnapshot, storageKey, type Ledger, type WorkBatch } from './projectWork';
 import { getDatabase, ref as dbRef, set, onValue, get, runTransaction, connectDatabaseEmulator } from 'firebase/database';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -133,7 +133,7 @@ try {
   console.error("Firebase Initialization Error:", e);
 }
 
-type WorkspaceData = { projects: Project[], settings: AppSettings, scratchTasks?: ScratchTask[], activityLogs?: ActivityLog[] };
+type WorkspaceData = WorkspaceState;
 
 async function commitOrganisation(organisation:string, update:(current:any)=>any, backUpLegacy = false) {
   if (!currentUser || currentOrgId!==organisation) throw Error('ProjectFlow organisation changed.');
@@ -439,7 +439,7 @@ export const firebaseService = {
     }
   },
 
-  save: async (data: WorkspaceData, baseline:WorkspaceData, organisation:string | null) => {
+  save: async (data: WorkspaceData, changes:ReturnType<typeof prepareWorkspaceSave>, organisation:string | null) => {
     if (!db) return;
     const cleanData = JSON.parse(JSON.stringify({
       projects: data.projects || [],
@@ -452,7 +452,7 @@ export const firebaseService = {
     if (USE_MULTI_TENANT) {
        if (!organisation) throw Error('Sign in to save project changes.');
        const saved = await commitOrganisation(organisation,
-         current => mergeWorkspaceSave(current, baseline as WorkspaceState, data as WorkspaceState), true);
+         current => mergeWorkspaceSave(current, changes), true);
        return saved ? deserializeFromCloud(saved) : null;
     } else {
        const dataRef = dbRef(db, `accounts/${ACCOUNT_ID}/projectflow_v1`);

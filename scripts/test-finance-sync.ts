@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Project, AppSettings, RecurringPayment } from '../types';
-import { deserializeFromCloud, mergeWorkspaceSave, type WorkspaceState } from '../services/cloudSyncEngine';
+import { cloudBaseline, deserializeFromCloud, mergeWorkspaceSave, prepareWorkspaceSave, type WorkspaceState } from '../services/cloudSyncEngine';
 import { generateRecurringDates, getUnifiedCashFlowTransactions, migrateProjectToNewCashFlow, syncRecurringPaymentsToCashFlow } from '../services/cashFlowExcelService';
 
 const schedule: RecurringPayment = { id: 'lease', type: 'expense', category: 'Rent', descriptor: 'Workshop',
@@ -26,7 +26,7 @@ test('schedules roll from the anchor date and both financial reports and saved l
 test('revision merge preserves worker activity, evidence and simultaneous edits through reloading keyed and legacy rows', () => {
   const raw = {...base, projects: [ {...project, name: 'Updated by teammate'} ], correspondence: {sample: {acknowledged: true}}, activityLogs: [{id:'from-worker', timestamp: 400}], writeRevision: 20};
   const desired = {...base, projects: [ {...project, company: 'Our new company'} ]};
-  const saved = mergeWorkspaceSave(raw, base, desired);
+  const saved = mergeWorkspaceSave(raw, prepareWorkspaceSave(base, desired));
   assert.equal(saved.schemaVersion, 2);
   assert.deepEqual(saved.correspondence,raw.correspondence);
   assert.equal(saved.projects.test.expenses[project.expenses![0].id].amount, 120);
@@ -35,7 +35,7 @@ test('revision merge preserves worker activity, evidence and simultaneous edits 
   assert.equal(loaded.projects[0].name, 'Updated by teammate');
   assert.equal(loaded.projects[0].recurringPayments!.length, 1);
   assert.equal(loaded.activityLogs[0].id, 'from-worker');
-  assert.throws(() => mergeWorkspaceSave(raw,base,{...base,projects:[{...project,name:'Conflicting name'}]}), /Concurrent edit/);
+  assert.throws(() => mergeWorkspaceSave(raw,prepareWorkspaceSave(base,{...base,projects:[{...project,name:'Conflicting name'}]})), /Concurrent edit/);
 });
 
 test('legacy milestone amounts convert once and keep distinct dated payments', () => {
@@ -46,4 +46,27 @@ test('legacy milestone amounts convert once and keep distinct dated payments', (
   assert.deepEqual(migrateProjectToNewCashFlow(converted), converted);
   const prior = { ...converted.expenses![0], id: 'manual', date: '2027-10-02', milestoneKey: undefined };
   assert.equal(migrateProjectToNewCashFlow({...legacy,expenses:[prior]}).expenses!.length, 2);
+});
+
+test('deleting a correspondence task with a generated display ID preserves concurrent updates and detects a real edit', () => {
+  const subtask = { id: 'hf-imported', name: 'Request an update', status: 'Not started' };
+  const other = { id: 'other', name: 'Other task', status: 'Not started' };
+  const projectWith = (tasks: object[]) => ({...project, milestones: [{id: 'correspondence', name: 'Correspondence', subtasks: tasks}]}) as unknown as Project;
+  const loaded = {...base, projects: [projectWith([subtask, other])]};
+  const stored = cloudBaseline(loaded, base.settings);
+  const shown = {...base, projects: [projectWith([{...subtask, displayId: 'T-1615'}, other])]};
+  const desired = {...shown, projects: [projectWith([other])]};
+  const changes = prepareWorkspaceSave(shown, desired, stored);
+  const raw = {...loaded, projects: [projectWith([subtask, {...other, status: 'Complete'}])]};
+  const saved = mergeWorkspaceSave(raw, changes);
+  const tasks = deserializeFromCloud(saved).projects[0].milestones[0].subtasks;
+  assert.deepEqual(tasks.map(task => [task.id, task.status]), [['other', 'Complete']]);
+  const changed = {...raw, projects: [projectWith([{...subtask, notes:'New information'}, other])]};
+  assert.throws(() => mergeWorkspaceSave(changed, changes), /Concurrent edit/);
+  assert.deepEqual(mergeWorkspaceSave(saved, changes).projects, saved.projects);
+  const only = {...base, projects: [projectWith([subtask])]};
+  const shownOnly = {...base, projects: [projectWith([{...subtask, displayId: 'T-1615'}])]};
+  const removeLast = prepareWorkspaceSave(shownOnly, {...base, projects: [projectWith([])]}, cloudBaseline(only, base.settings));
+  const remaining = deserializeFromCloud(mergeWorkspaceSave(raw, removeLast)).projects[0].milestones[0].subtasks;
+  assert.deepEqual(remaining.map(task => task.id), ['other']);
 });
